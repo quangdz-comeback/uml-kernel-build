@@ -124,6 +124,9 @@ jobs:
           # S505: the OS dispatch window is zeroed before every resume — the
           # state that put host pointers into the guest stack.
           bash uml-nt/tests/test_dispatch_hygiene.sh
+          # S506: [death-map] classifies the rip at every death, and the
+          # hygiene's totals are readable even without an UNOWNED record.
+          bash uml-nt/tests/test_death_map.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -232,6 +235,7 @@ jobs:
             uml-nt/tests/test_host_call_origin.sh \
             uml-nt/tests/test_exec_perm.sh \
             uml-nt/tests/test_dispatch_hygiene.sh \
+            uml-nt/tests/test_death_map.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

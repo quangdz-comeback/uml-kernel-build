@@ -68,6 +68,11 @@ void uml_nt_exec_map_audit(void *conn, const char *why);
  * before resuming a kernel task, so a host address left there can never become
  * a guest return address. */
 void uml_nt_dispatch_hygiene(void *conn);
+/* S506: the hygiene's totals (one line at death) and [death-map], the
+ * inline classification of the rip the guest died on. */
+void uml_nt_dispatch_hygiene_summary(void);
+void uml_nt_death_note_conn(void *conn);
+void uml_nt_death_map_dump(void);
 
 /* S501 (A3): the last SIGHUP's sender, recorded by [sig-src] in kernel/signal.c
  * (patch 0022) so [exit-why] can say who ended the shell. */

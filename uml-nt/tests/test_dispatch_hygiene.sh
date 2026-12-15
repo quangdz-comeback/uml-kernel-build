@@ -37,7 +37,7 @@ grep -q 'if (rsp <= 0x3000)' "$C" \
 grep -q 'uml_nt_vma_translate(c->mm, q, 8)' "$C" \
 	|| { echo "FAIL: the zeroing does not go through the VMA walker"; exit 1; }
 grep -q '0x7ff000000000ull' "$C" || { echo "FAIL: host range missing"; exit 1; }
-for piece in 'zeroed=%llu' 'host_left=%llu' 'at=[0x%llx,0x%llx)'; do
+for piece in 'zeroed=%llu' 'host_removed=%llu' 'at=[0x%llx,0x%llx)'; do
 	grep -qF "$piece" "$C" || { echo "FAIL: [dhyg] cannot print $piece"; exit 1; }
 done
 grep -q 'dh_n < 8' "$C" || { echo "FAIL: [dhyg] is not budgeted"; exit 1; }

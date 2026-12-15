@@ -14149,6 +14149,11 @@ static void uml_nt_d20_guard_answer(struct uml_nt_stub_conn *c)
  * keeps everything past 0x3000 alone: a deep guest frame is not ours to wipe.
  *
  * Counted, not silent: qwords written and host-range pointers removed. */
+/* S506 (1): the hygiene's totals (declared here, used by the function below
+ * and read out at death). */
+static int g_dhyg_windows;
+static unsigned long long g_dhyg_evicted;
+
 void uml_nt_dispatch_hygiene(void *conn)
 {
 	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
@@ -14189,15 +14194,84 @@ void uml_nt_dispatch_hygiene(void *conn)
 			}
 			written++;
 		}
+		g_dhyg_windows++;
+		g_dhyg_evicted += host;
 		if (said && (written != 0 || host != 0)) {
 			dh_n++;
 			port = uml_nt_console_feed_port();
 			os_info("[dhyg] pid=%lu rsp=0x%llx zeroed=%llu qwords "
-				"host_left=%llu at=[0x%llx,0x%llx) port=%d\n",
+				"host_removed=%llu at=[0x%llx,0x%llx) port=%d\n",
 				(unsigned long)c->pid, rsp, written, host, lo, hi,
 				port);
 		}
 	}
+}
+
+/* S506 (1): the hygiene's own totals, so the criterion is measurable even in
+ * a run that dies before any UNOWNED record prints one. */
+void uml_nt_dispatch_hygiene_summary(void)
+{
+	os_info("[dhyg] sum windows=%d evicted_host=%llu\n", g_dhyg_windows,
+		g_dhyg_evicted);
+}
+
+/* S506 (2): [death-map] at EVERY death. 505 died early (17.976 lines) on a
+ * c000001d at a rip in an executable VMA, in a conn with 63 rounds, and the
+ * log could not say whether that rip was the binary's TEXT or DATA inside a
+ * file-backed run — the same question [exec-map] answers at map time, asked at
+ * the only moment it matters. The conn of the round is remembered here (the
+ * death funnel has no conn argument), so os_dump_core() can classify the rip
+ * inline and print the 16 bytes the guest tried to execute. */
+static struct uml_nt_stub_conn *g_round_conn;
+
+void uml_nt_death_note_conn(void *conn)
+{
+	g_round_conn = (struct uml_nt_stub_conn *)conn;
+}
+
+void uml_nt_death_map_dump(void)
+{
+	struct uml_nt_stub_conn *c = g_round_conn;
+	unsigned long long rip;
+	struct uml_nt_vma *v;
+	unsigned long long d16[2] = {0, 0};
+	const char *why;
+
+	if (c == NULL || c->d == NULL || c->mm == NULL) {
+		os_info("[death-map] no conn for this death (kernel-side fault "
+			"outside a round)\n");
+		return;
+	}
+	rip = c->d->unowned_seq ? c->d->unowned_rip : c->d->regs.rip;
+	v = uml_nt_vma_find(c->mm, rip);
+	if (v == NULL) {
+		why = "outside";
+	} else if (uml_nt_imgwatch_is_image(c, v->run_off)) {
+		why = "elf-text";
+	} else if (v->flags & UML_NT_VMA_FILE) {
+		why = "file-map-data";
+	} else if (uml_nt_prot_execable(v->prot)) {
+		why = "anon-exec";
+	} else {
+		why = "non-exec-region";
+	}
+	{
+		long long o = uml_nt_vma_translate(c->mm, rip, 16);
+
+		if (o >= 0)
+			__builtin_memcpy(d16, (char *)uml_boot.physmem_base + o,
+					 16);
+	}
+	os_info("[death-map] pid=%lu cmd=%u rip=0x%llx vma=[0x%llx,0x%llx) "
+		"prot=0x%x file=%d run=0x%llx why=%s bytes=%016llx%016llx\n",
+		(unsigned long)c->pid, (unsigned)c->d->cmd, rip,
+		v ? v->start : 0, v ? v->end : 0, v ? v->prot : 0,
+		v ? ((v->flags & UML_NT_VMA_FILE) ? 1 : 0) : -1,
+		v ? v->run_off : 0, why, d16[0], d16[1]);
+	if (v != NULL && !uml_nt_prot_execable(v->prot))
+		os_info("[death-map] verdict: rip is NOT executable — the guest "
+			"jumped into data that the mapping should never have "
+			"allowed\n");
 }
 
 int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
@@ -14206,6 +14280,7 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 	int pushed = 0;
 	int work_pre = 0;
 
+	uml_nt_death_note_conn((void *)c);	/* S506: [death-map] needs it */
 	mb();
 	/* Shelley 159 (i): what the block held the moment the request
 	 * arrived — the other end of the transit window. */

@@ -308,6 +308,11 @@ void os_dump_core(void)
 	 * end of every referee run that dies (the 483 shape ends here), so the
 	 * log comes back measurable instead of countable. */
 	uml_nt_con_diag_summary();
+	/* S506 (1): the dispatch hygiene's own totals — the criterion must be
+	 * readable even when this run dies before any UNOWNED record.
+	 * S506 (2): and where the guest died, classified inline. */
+	uml_nt_dispatch_hygiene_summary();
+	uml_nt_death_map_dump();
 	nt_console_write("\numl-nt: os_dump_core — terminating\n", 37);
 	if (nt != NULL)
 		nt->NtTerminateProcess(UML_NT_CURRENT_PROCESS, 1);
