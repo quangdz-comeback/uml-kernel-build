@@ -96,6 +96,10 @@ jobs:
           # S496: a console has no job control (source patch), and only
           # ignore/continue default signals may ever be dropped.
           bash uml-nt/tests/test_console_no_sigttin.sh
+          # S497: the TIF work loop at the return to guest — the login chain's
+          # SIGTTIN was never DEQUEUED because the loop was gated on an empty
+          # view plan. Rule, work point, and the no-loosening guard.
+          bash uml-nt/tests/test_sig_at_syscall_exit.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -195,6 +199,7 @@ jobs:
             uml-nt/tests/test_wait4_child.sh uml-nt/tests/test_erestartsys.sh \
             uml-nt/tests/test_child_state.sh uml-nt/tests/test_sig_shared_clear.sh \
             uml-nt/tests/test_console_no_sigttin.sh \
+            uml-nt/tests/test_sig_at_syscall_exit.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

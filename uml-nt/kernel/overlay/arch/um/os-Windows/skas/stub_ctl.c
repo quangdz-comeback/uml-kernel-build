@@ -14106,6 +14106,7 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 {
 	int rc;
 	int pushed = 0;
+	int work_pre = 0;
 
 	mb();
 	/* Shelley 159 (i): what the block held the moment the request
@@ -14142,11 +14143,61 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 			}
 		}
 	}
-	c->serve_site = UML_NT_SERVE_ENTER;
-	rc = serve_conn(c);
-	c->serve_site = UML_NT_SERVE_DONE;
-	if (rc == 2)
-		return 2; /* exec: c/d are dead — no mb, no evt_out */
+	/* S497: THE WORK POINT THE OP STREAM CANNOT STARVE.
+	 *
+	 * Upstream runs the thread's TIF work mask (do_signal → DEQUEUE,
+	 * task_work, recalc) on EVERY return to user space —
+	 * exit_to_user_mode_loop's shape. The port has that loop
+	 * (interrupt_end, via uml_nt_signal_check) but only at the TAIL of a
+	 * real trap round AND only when the round left no plan op unissued.
+	 * For the login chain the stack window re-arms a two-op plan on
+	 * nearly every syscall round, so that gate was closed almost always:
+	 * 495/496 measured the consequence — a SIGTTIN (default STOP) sat in
+	 * signal->shared_pending for the whole life of /bin/login, never
+	 * dequeued, every blocking syscall answering -ERESTARTSYS → -EINTR.
+	 *
+	 * So the loop gets a point bookkeeping cannot close: the top of a real
+	 * trap round whose PREVIOUS plan is fully drained (the sigframe's own
+	 * fixup ops must be the single op THIS round answers with — one op per
+	 * answer). The trap is not served yet, so signal_check_pre records the
+	 * trap itself (no +2, ax = the syscall number): if a signal is
+	 * delivered, sigreturn re-executes the call — nothing is lost, and a
+	 * default-STOP signal stops the task before the syscall is entered.
+	 * If nothing is delivered the round serves normally: same state, same
+	 * answer shape as before. */
+	if (c->task_backed && c->owner_regs != NULL &&
+	    (c->d->cmd == UML_STUB_CMD_SYSCALL ||
+	     c->d->cmd == UML_STUB_CMD_FAULT) &&
+	    c->plan_left == 0 && uml_nt_sig_work_flags() != 0) {
+		c->d->action = UML_STUB_ACTION_NONE;
+		c->d->err = 0;
+		c->d->halt = 0;
+		/* Drained means the position is history: the frame's own fixup
+		 * ops must append from 0 (serve_conn's syscall branch would do
+		 * this same reset, and this point runs before it). */
+		c->plan.n_ops = 0;
+		c->plan.copy_src_off = 0;
+		c->plan.copy_dst_off = 0;
+		c->plan.copy_src_refs = 0;
+		c->plan_next = 0;
+		c->plan_left = 0;
+		if (uml_nt_signal_check_pre(c)) {
+			work_pre = 1;
+			pushed = 1;
+			uml_nt_fp_push(c, c->owner_regs);
+			c->exp_resume_rip = uml_nt_resume_expected(
+				c->d->cmd == UML_STUB_CMD_SYSCALL,
+				c->d->regs.rip, 1, c->d->regs.rip);
+			c->exp_resume_valid = 1;
+		}
+	}
+	if (!work_pre) {
+		c->serve_site = UML_NT_SERVE_ENTER;
+		rc = serve_conn(c);
+		c->serve_site = UML_NT_SERVE_DONE;
+		if (rc == 2)
+			return 2; /* exec: c/d are dead — no mb, no evt_out */
+	}
 	/* S57: an out-of-band sample. A conn that has stopped asking cannot be
 	 * sampled from inside a round — that was the silence measured at 359 —
 	 * so while THIS conn is being served, any login conn that has been quiet
@@ -14262,8 +14313,15 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 	 * and EFAULTed the sigframe rsp fixup (frame ffffffffffffe000,
 	 * seen right after the udhcpc-conn INIT round). Deliver only
 	 * on REAL trap rounds (SYSCALL/FAULT publish d->regs); op
-	 * results deliver at the next real trap. */
-	if (c->task_backed && c->owner_regs != NULL &&
+	 * results deliver at the next real trap.
+	 *
+	 * S497: this post-service point stays — work that becomes pending
+	 * DURING the service belongs here (upstream's position) — but it is no
+	 * longer the only one: the pre-service point above is what keeps a
+	 * drained round's delivery reachable while the plan is busy. Skip it
+	 * when that point already delivered this round; its verbatim push and
+	 * resume target are THE answer. */
+	if (!work_pre && c->task_backed && c->owner_regs != NULL &&
 	    (c->d->cmd == UML_STUB_CMD_SYSCALL ||
 	     c->d->cmd == UML_STUB_CMD_FAULT)) {
 		if (c->plan_left == 0) {

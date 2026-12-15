@@ -8,15 +8,17 @@ so a reader whose process group differs from the tty's is sent SIGTTIN — whose
 default action is STOP. Referee 495 caught the consequence: a fake SIGTTIN sat
 in signal->shared_pending for an entire login chain (bit 21, handler=0,
 blocked=0, surviving three recalc_sigpending() calls), every blocking syscall
-answered -ERESTARTSYS, and the shell's child (165 rounds, healthy) was never
-reaped.
+answered -ERESTARTSYS, and the shell's child was never reaped.
 
 The fix is at the SOURCE, not in the return path: a CONSOLE-typed driver never
-generates the signal, exactly as upstream's /dev/console never does.
+generates the signal, exactly as upstream's /dev/console never does. S497 adds a
+one-time [tty-jc] line — and BOTH branches speak (exempt=1 / exempt=0 with the
+driver name and type), because an exemption that silently does nothing is
+indistinguishable from a patch that never applied.
 
 --- a/drivers/tty/n_tty.c
 +++ b/drivers/tty/n_tty.c
-@@ -2108,6 +2108,17 @@
+@@ -2108,6 +2108,37 @@
  	if (file->f_op->write_iter == redirected_tty_write)
  		return 0;
  
@@ -27,11 +29,30 @@ generates the signal, exactly as upstream's /dev/console never does.
 +	 * reader is sent SIGTTIN — whose default action is STOP, which a login
 +	 * chain can never recover from (login's own reader sits in a different
 +	 * process group than the one the tty remembers). A console has no job
-+	 * control: not "swallow the signal", but never generate it. */
-+	if (tty->driver && tty->driver->type == TTY_DRIVER_TYPE_CONSOLE)
++	 * control: not "swallow the signal", but never generate it.
++	 *
++	 * S497: and SAY which way it went — a silent exemption cannot be told
++	 * apart from a patch that never applied, so both branches speak once. */
++	if (tty->driver && tty->driver->type == TTY_DRIVER_TYPE_CONSOLE) {
++		static int jc_said;
++
++		if (jc_said++ == 0)
++			pr_info("[tty-jc] driver=%s type=%u exempt=1\n",
++				tty->driver->name ? tty->driver->name : "?",
++				(unsigned)tty->driver->type);
 +		return 0;
++	}
++	{
++		static int jc_off_said;
++
++		if (jc_off_said++ == 0)
++			pr_info("[tty-jc] driver=%s type=%u exempt=0 — job "
++				"control is live on this tty\n",
++				(tty->driver && tty->driver->name) ?
++					tty->driver->name : "?",
++				tty->driver ? (unsigned)tty->driver->type : 0);
++	}
 +
  	return __tty_check_change(tty, SIGTTIN);
  }
  
-

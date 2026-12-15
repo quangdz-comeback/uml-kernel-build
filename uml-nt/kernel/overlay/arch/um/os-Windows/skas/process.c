@@ -40,6 +40,7 @@
 #include <skas.h>
 #include <deathsit_model.h>
 #include <user.h>
+#include <sigexit_model.h>		/* S497: the return-to-guest work rule */
 #include <stub-panic.h>
 #include <stub_nt.h>
 #include <ss_model.h>
@@ -1004,8 +1005,20 @@ extern unsigned long raw_copy_to_user(void *to, const void *from,
  *
  * The delivery here is the task's own — force_sig_fault (the fault
  * path's SIGSEGV) and the generic send-signal syscalls mark
- * TIF_SIGPENDING on THIS task; the POC conns never reach this. */
-int uml_nt_signal_check(struct uml_nt_stub_conn *c)
+ * TIF_SIGPENDING on THIS task; the POC conns never reach this.
+ *
+ * S497: `served` names WHERE in the round this runs, because the sigframe
+ * records different states:
+ *   served = 1  the trap was already served — the frame records the state
+ *               the guest resumes at (syscall: trap rip + 2, the call ran);
+ *               fault: the faulting state verbatim.
+ *   served = 0  the trap has NOT been served (the pre-service work point at
+ *               the top of a drained round): the frame records the TRAP rip
+ *               and the syscall number in ax, so sigreturn re-executes the
+ *               call. Nothing is lost, and a default-STOP signal can stop the
+ *               task BEFORE the syscall enters — which is exactly what the
+ *               login chain needs. */
+static int signal_check_common(struct uml_nt_stub_conn *c, int served)
 {
 	struct uml_pt_regs *regs = c->owner_regs;
 	struct uml_nt_stub_data *d = c->d;
@@ -1014,19 +1027,38 @@ int uml_nt_signal_check(struct uml_nt_stub_conn *c)
 	struct uml_nt_uacc_sink prev_sink;
 	unsigned long long rip_before;
 	unsigned long long true_sp;
+	unsigned long long sh_before = 0, pr_before = 0;
+	unsigned long long sh_after = 0, pr_after = 0;
+	int had_work = 0;
 	int pushed = 0;
 
 	if (!c->sig_regs_current) {
-		/* Syscall-shaped rounds resume past the ud2 (the stub
-		 * does rip+2) — the completed-syscall state is what a
-		 * signal frame must record. Fault rounds are
-		 * mid-instruction: pull verbatim, no +2. */
-		if (d->cmd == UML_STUB_CMD_FAULT)
+		if (!served) {
+			/* S497: the trap is not served yet. Pull the trap
+			 * state VERBATIM (no +2) and put the syscall number
+			 * back into ax — conn_pull_regs writes the return
+			 * value there, and for an unserved trap there is
+			 * none: ax still holds the number the guest used. */
 			conn_pull_regs(regs, d, d->cmd);
-		else
+			REGS_AX(regs->gp) = d->regs.rax;
+		} else if (d->cmd == UML_STUB_CMD_FAULT) {
+			/* Fault rounds are mid-instruction: pull
+			 * verbatim, no +2. */
+			conn_pull_regs(regs, d, d->cmd);
+		} else {
+			/* Syscall-shaped rounds resume past the ud2 (the
+			 * stub does rip+2) — the completed-syscall state is
+			 * what a signal frame must record. */
 			uml_nt_sync_trap_regs(regs, d);
+		}
 	}
 	c->sig_regs_current = 0;
+
+	/* S497: the work mask this return to user space must run — the
+	 * thread's own flags, exactly like exit_to_user_mode_loop(). */
+	had_work = uml_nt_sig_work_flags() != 0;
+	if (had_work)
+		uml_nt_sig_masks(&pr_before, &sh_before);
 
 	/* The signal machinery WRITES GUEST MEMORY (the sigframe: GP
 	 * snapshot + FP block + siginfo — copy_to_user/__put_user all
@@ -1061,7 +1093,13 @@ int uml_nt_signal_check(struct uml_nt_stub_conn *c)
 				c->plan_next, c->plan.n_ops);
 		}
 	} else {
+		/* S497: a drained plan is ALSO a fresh plan — the position
+		 * must be 0 or the frame's fixup ops (which append from
+		 * n_ops) would be issued at a stale plan_next. serve_conn's
+		 * syscall branch does this reset; the pre-service work point
+		 * runs BEFORE that branch, so it does it here. */
 		c->plan.n_ops = 0;
+		c->plan_next = 0;
 	}
 
 	rip_before = REGS_IP(regs->gp);
@@ -1088,7 +1126,35 @@ int uml_nt_signal_check(struct uml_nt_stub_conn *c)
 	true_sp = REGS_SP(regs->gp);
 	REGS_SP(regs->gp) = true_sp - 0x2000;
 
+	/* S497: THE WORK LOOP. interrupt_end() is upstream's own
+	 * (schedule / do_signal / resume_user_mode_work) and it loops
+	 * until the mask is clear. It is the only path that DEQUEUES a
+	 * signal on this port — 496 measured a SIGTTIN that nothing
+	 * dequeued — so it must run on every return to user space, not
+	 * only on the rounds where the view stream happens to be empty. */
 	interrupt_end();
+
+	if (had_work) {
+		static int sigexit_n;
+
+		uml_nt_sig_masks(&pr_after, &sh_after);
+		if (sigexit_n < 12) {
+			sigexit_n++;
+			os_info("[sig-exit] tid=%d pid=%lu served=%d cmd=%u "
+				"ip=0x%llx shared 0x%llx->0x%llx priv "
+				"0x%llx->0x%llx dequeued=%d delivered=%d "
+				"tif_left=%d\n",
+				uml_nt_sig_task_pid(),
+				(unsigned long)c->pid, served, (unsigned)d->cmd,
+				rip_before, sh_before, sh_after,
+				pr_before, pr_after,
+				uml_nt_exit_sig_dequeued(
+					(int)((sh_before | pr_before) != 0),
+					(int)((sh_after | pr_after) != 0)),
+				(int)(REGS_IP(regs->gp) != rip_before),
+				uml_nt_sig_work_flags() ? 1 : 0);
+		}
+	}
 
 	if (REGS_IP(regs->gp) == rip_before) {
 		/* Nothing delivered: the deep sp was only a frame
@@ -1210,6 +1276,21 @@ int uml_nt_signal_check(struct uml_nt_stub_conn *c)
 	}
 	c->push_verbatim = 0;
 	return pushed;
+}
+
+/* The post-service point (upstream's position: after the trap was served). */
+int uml_nt_signal_check(struct uml_nt_stub_conn *c)
+{
+	return signal_check_common(c, 1);
+}
+
+/* S497: the pre-service point. The trap is NOT served yet, so the frame it
+ * writes records the trap itself (sigreturn re-executes the call) and the
+ * caller must not serve this round. Only legal on a DRAINED plan (the frame's
+ * own fixup ops are the single op the round answers with). */
+int uml_nt_signal_check_pre(struct uml_nt_stub_conn *c)
+{
+	return signal_check_common(c, 0);
 }
 
 /* M4.2 fork prep: the generic fork's copy_thread memcpy's

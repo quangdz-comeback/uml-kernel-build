@@ -57,6 +57,7 @@ static inline int uml_nt_heavy_on(void)
 #include <feedgate.h>
 #include "erestart_model.h"
 #include "sigresolve_model.h"
+#include "sigexit_model.h"		/* S497: the work-mask bits */
 /* S486: the feed gate's stage lives in console.c, and the exec path is where it
  * moves to 3 — sys_execve is the only site that knows the conn that did it. */
 extern struct uml_nt_feed_gate uml_nt_console_gate;
@@ -162,6 +163,45 @@ static unsigned long long sys_vfs(unsigned long long nr,
 		return SC_RET(SC_ENOSYS);
 	return (unsigned long long)sys_call_table[nr](a[0], a[1], a[2],
 						      a[3], a[4], a[5]);
+}
+
+/* S497: the return-to-guest work state, exported for the delivery point in
+ * skas/process.c and the pre-service point in skas/stub_ctl.c. Both files
+ * include the UML user.h, whose sized_strscpy declaration collides with
+ * linux/string.h (the header linux/sched/signal.h drags in) — so the kernel
+ * struct/TIF reads live HERE, where the signal headers are already in use. */
+unsigned uml_nt_sig_work_flags(void)
+{
+	unsigned f = 0;
+
+	if (current == NULL)
+		return 0;
+	if (test_thread_flag(TIF_SIGPENDING))
+		f |= UML_NT_WE_SIGPENDING;
+	if (test_thread_flag(TIF_NOTIFY_SIGNAL))
+		f |= UML_NT_WE_SIGPENDING;
+	if (test_thread_flag(TIF_NOTIFY_RESUME))
+		f |= UML_NT_WE_NOTIFY;
+	if (test_thread_flag(TIF_NEED_RESCHED))
+		f |= UML_NT_WE_RESCHED;
+	return f;
+}
+
+int uml_nt_sig_task_pid(void)
+{
+	return current != NULL ? (int)current->pid : -1;
+}
+
+void uml_nt_sig_masks(unsigned long long *priv, unsigned long long *shared)
+{
+	*priv = 0;
+	*shared = 0;
+	if (current == NULL)
+		return;
+	*priv = (unsigned long long)current->pending.signal.sig[0];
+	if (current->signal != NULL)
+		*shared = (unsigned long long)
+			current->signal->shared_pending.signal.sig[0];
 }
 
 /* S493: THE RETURN PATH. -ERESTARTSYS (-512) is a request to the architecture,

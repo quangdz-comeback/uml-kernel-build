@@ -1000,6 +1000,24 @@ void uml_nt_fp_push(struct uml_nt_stub_conn *c, struct uml_pt_regs *regs);
  * target is then regs->gp.ip — the resume audit uses it). */
 int uml_nt_signal_check(struct uml_nt_stub_conn *c);
 
+/* S497: the PRE-SERVICE work point — same loop, but reached at the top of a
+ * real trap round whose previous plan is drained, BEFORE the trap is served.
+ * The trap was not served, so the sigframe it writes records the trap rip
+ * (no +2) and the syscall number in ax: sigreturn re-executes the call. The
+ * caller must NOT serve this round when this returns 1. Exists because the
+ * post-service point is gated on an empty plan, and for the login chain a
+ * plan is in flight on nearly every round — the loop was starved and a
+ * SIGTTIN (default STOP) was never dequeued (referees 495/496). */
+int uml_nt_signal_check_pre(struct uml_nt_stub_conn *c);
+
+/* S497: the return-to-guest work state. The TIF work mask this thread owes on
+ * its way back to user space, and the two pending masks (thread-private and
+ * process-shared), read here because the callers cannot include the signal
+ * headers. See sigexit_model.h for the rule they enforce. */
+unsigned uml_nt_sig_work_flags(void);
+int uml_nt_sig_task_pid(void);
+void uml_nt_sig_masks(unsigned long long *priv, unsigned long long *shared);
+
 /* S4d: publish one plan op into the conn's stub slot (the static
  * issue_plan_op's export — the pump-side signal delivery queues
  * COW-fixup ops mid-signal_check). */

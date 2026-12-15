@@ -1,0 +1,43 @@
+From: uml-nt <uml-nt@example.invalid>
+Subject: [PATCH 0022] um: name the SIGTTIN sender
+
+Referee 496: the console driver class no longer generates SIGTTIN (0021), yet the
+bit still arrives in signal->shared_pending, survives every recalc, and every
+blocking syscall restarts on it forever. The sender is somewhere else, and
+guessing has cost two rounds — so it names itself: the sender's pid and comm, the
+target, the pid_type of the queue it landed in, the siginfo code (a user-origin
+send vs a kernel one) and the direct caller (%pS), budgeted to eight lines.
+
+S497 also gives the delivery path a work point that the view stream cannot
+starve (see skas/stub_ctl.c): the absence of a [sig-exit] line after a
+[sig-src] one means nobody ever ran do_signal on that task — which is a
+different bug from "the wrong sender".
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -1087,6 +1087,26 @@
+ 	int ret = 0, result;
+ 
+ 	lockdep_assert_held(&t->sighand->siglock);
++#ifdef CONFIG_OS_WINDOWS
++	/* S497: WHO sends SIGTTIN. Referee 496 had proved the console driver
++	 * class no longer generates it (patch 0021) while the bit still arrived,
++	 * so the sender is somewhere else — guessing cost two rounds. Name it:
++	 * the sender's pid and comm, the target, the pid_type of the queue, the
++	 * siginfo code (a user-origin send vs a kernel one) and the direct
++	 * caller. Budgeted to eight: this runs under the siglock. */
++	if (sig == SIGTTIN) {
++		static int sigsrc_n;
++
++		if (sigsrc_n < 8) {
++			sigsrc_n++;
++			pr_info("[sig-src] from=%d(%s) to=%d sig=%d type=%d "
++				"code=%d via=%pS\n",
++				current->pid, current->comm, t->pid, sig,
++				(int)type, (int)info->si_code,
++				__builtin_return_address(0));
++		}
++	}
++#endif
+ 
+ 	result = TRACE_SIGNAL_IGNORED;
+ 
