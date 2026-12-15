@@ -486,13 +486,17 @@ jobs:
           # and the thread context at death, including exceptions the
           # user-mode handlers never saw. Diagnostics only; it does not
           # touch the gate.
-          $dir = Join-Path $env:RUNNER_TEMP "uml-dumps"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\stub.exe"
-          New-Item -Path $k -Force | Out-Null
-          New-ItemProperty -Path $k -Name DumpFolder -Value $dir -PropertyType ExpandString -Force | Out-Null
-          New-ItemProperty -Path $k -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
-          New-ItemProperty -Path $k -Name DumpCount -Value 4 -PropertyType DWord -Force | Out-Null
+          # S491: the dump goes where the artifact step looks for it, and it is
+          # set up with reg add exactly as the operator specified. WER writes a
+          # dump for an UNHANDLED exception the user-mode handlers never saw —
+          # that is the "no handler ran" class of 489/490, and a dump names the
+          # THREAD and the stack that failed, which no log line can.
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:GITHUB_WORKSPACE "dumps") | Out-Null
+          $dir = Join-Path $env:GITHUB_WORKSPACE "dumps"
+          reg add "HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\stub.exe" /v DumpFolder /t REG_EXPAND_SZ /d $dir /f
+          reg add "HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\stub.exe" /v DumpType /t REG_DWORD /d 2 /f
+          reg add "HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\stub.exe" /v DumpCount /t REG_DWORD /d 10 /f
+          reg query "HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\stub.exe"
           Write-Host "LocalDumps -> $dir (Type=2 full)"
 
       # S85: the GitHub backstop. timeout(1) cannot kill the native launcher
@@ -815,12 +819,28 @@ jobs:
           }
           Write-Host "stub snapshots collected: $n"
 
+      - name: WER dumps this run (one line per file, before the upload)
+        if: always()
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:GITHUB_WORKSPACE "dumps"
+          Write-Host "dumps dir: $d"
+          if (Test-Path $d) {
+            Get-ChildItem $d -Filter *.dmp -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host ("[wer-dump] " + $_.Name + " " + $_.Length + " bytes")
+            }
+          } else {
+            Write-Host "[wer-dump] no dumps directory — WER wrote nothing (the process did not reach WER, or the key is wrong)"
+          }
+
       - name: Upload WER dumps + last-chance record (diagnostics)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: m55a-wer-dumps-${{ github.run_id }}
           path: |
+            dumps/*.dmp
+            ${{ github.workspace }}/dumps/*.dmp
             ${{ runner.temp }}/uml-dumps/*.dmp
             ${{ runner.temp }}/stub-death-*.dmp
             ${{ runner.temp }}/stub-loop-*.dmp

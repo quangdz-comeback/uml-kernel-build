@@ -79,6 +79,9 @@ jobs:
           # S490: the last exception wins, and the tomb names whose stack the
           # dying thread was on (489 died with NO handler running at all).
           bash uml-nt/tests/test_death_tomb.sh
+          # S491: WER dumps wired before the boot, [rsp-thread], and the OS's own
+          # 64 KiB stack guarantee on every stub thread.
+          bash uml-nt/tests/test_dump_and_thread.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -174,7 +177,7 @@ jobs:
             uml-nt/tests/test_arm_point_nr.sh uml-nt/tests/test_stub_stack.sh \
             uml-nt/tests/test_stack_boundary_grow.sh \
             uml-nt/tests/test_veh_host_stack.sh \
-            uml-nt/tests/test_death_tomb.sh \
+            uml-nt/tests/test_death_tomb.sh uml-nt/tests/test_dump_and_thread.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

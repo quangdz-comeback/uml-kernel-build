@@ -865,6 +865,8 @@ struct uml_nt_stub_data {
 	/* S490: the counter that makes "sampled on every published round" a
 	 * measurement instead of a claim; [tomb] prints it with the last rsp. */
 	unsigned long long stub_sp_tick;
+	/* S491 (3): the stack-overflow guarantee this thread got, for the tomb. */
+	unsigned long long stub_stack_guarantee;
 	unsigned long long _v18_pad;
 	/* -- v17 (S489): the HOST side of the unowned record. The 487/488
 	 * referees showed ExceptionInformation[1] two MiB below THIS thread's

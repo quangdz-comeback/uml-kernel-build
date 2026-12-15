@@ -405,6 +405,47 @@ static void sample_stub_stack(void)
 	if (d->stub_sp_min == 0 || sp < d->stub_sp_min)
 		d->stub_sp_min = sp;
 	d->stub_sp_tick++;
+	/* S491 (2): WHO sampled, and was the sample inside that thread's own
+	 * stack. [tomb] showed rsp_in_own_stack=0 with rsp near the VEH buffer
+	 * and a TEB from a different range; this line is the per-thread answer,
+	 * every 200 rounds, capped. */
+	if ((d->stub_sp_tick % 200) == 0) {
+		static int rsp_thread_n;
+
+		if (rsp_thread_n < 16) {
+			char rb2[UML_NT_DIAG_CAP];
+
+			rsp_thread_n++;
+			STUB_DIAG(rb2, "[rsp-thread] tid=%d tib=0x%llx "
+				  "rsp=0x%llx in_own=%d tick=%llu "
+				  "tib_lim=0x%llx\n",
+				  (int)GetCurrentThreadId(), base, sp,
+				  (sp >= limit && sp < base) ? 1 : 0,
+				  d->stub_sp_tick, limit);
+		}
+	}
+	/* S491 (3): give THIS thread a stack-overflow guarantee (64 KiB), once.
+	 * "No handler ran" is what a thread whose stack is exhausted looks like
+	 * from user mode — SetThreadStackGuarantee is the OS's own answer to
+	 * exactly that, so it is worth having on every stub thread before we
+	 * blame anything else. Cheap: two API calls, once per thread. */
+	{
+		static __thread int guarantee_done;
+
+		if (!guarantee_done) {
+			ULONG want = 64 * 1024;
+			HANDLE th = OpenThread(THREAD_QUERY_INFORMATION |
+					       THREAD_SET_INFORMATION, FALSE,
+					       GetCurrentThreadId());
+
+			if (th != NULL) {
+				if (SetThreadStackGuarantee(&want))
+					d->stub_stack_guarantee = want;
+				CloseHandle(th);
+			}
+			guarantee_done = 1;
+		}
+	}
 }
 
 /* Shelley 169: the stack numbers ride EVERY answer-wait, not only the
