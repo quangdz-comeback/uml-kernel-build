@@ -313,7 +313,8 @@ struct uml_nt_stub_conn {
 	unsigned int rd_in_n;		/* S485: [rd-in] records */
 	unsigned int rd_out_n;		/* S485: [rd-out]/[rd-delta] records */
 	unsigned int rdgate_n;		/* S485: [con-read-gate] records */
-	unsigned int arm_eval_n;	/* S485: [arm-eval] records */
+	unsigned int arm_eval_n;	/* S485: [arm-eval] records (first 16) */
+	unsigned int arm_eval_hi_n;	/* S486: [arm-eval] at stage >= 2 (64) */
 	/* S439: the three return addresses above rsp for the last few syscalls —
 	 * the ledger's rip is always inside the libc syscall stub, so the only
 	 * thing that names the caller in login.c is the guest stack. */

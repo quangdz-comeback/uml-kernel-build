@@ -142,14 +142,29 @@ static void feed_gate_sink(const char *s, unsigned int n)
 		}
 		return;
 	}
-	uml_nt_feed_gate_scan(&uml_nt_console_gate, s, n, src);
+	{
+		int st0 = (int)uml_nt_console_gate.stage;
+
+		uml_nt_feed_gate_scan(&uml_nt_console_gate, s, n, src);
+		/* S486: EVERY move is a [stage-set] line, whichever door made it.
+		 * The text anchor has no conn, and pid=-1 says that instead of
+		 * borrowing one — [stage-seen] then names the first conn that could
+		 * see the new value. */
+		uml_nt_console_note_stage(st0, (int)uml_nt_console_gate.stage,
+					  -1, -1, -1, "anchor");
+	}
 	if (uml_nt_console_gate.armed &&
 	    uml_nt_console_gate.stage != uml_nt_console_gate.last_armed_stage) {
+		/* S486: read the OLD value before overwriting it. The S460 line
+		 * printed from==to because the assignment came first — a label that
+		 * lied about its own direction, one round after we fixed the other. */
+		int st_from = (int)uml_nt_console_gate.last_armed_stage;
+
 		uml_nt_console_gate.last_armed_stage = uml_nt_console_gate.stage;
 		/* S460: one line per stage transition, with the anchor that
 		 * caused it — the feed story must be readable without guessing. */
 		os_info("[feed-stage] from=%d to=%d anchor=\"%.24s\" src=%s\n",
-			uml_nt_console_gate.last_armed_stage,
+			st_from,
 			uml_nt_console_gate.stage,
 			uml_nt_console_gate.line[uml_nt_console_gate.match_src],
 			uml_nt_console_gate.match_src ? "kernel" : "console");

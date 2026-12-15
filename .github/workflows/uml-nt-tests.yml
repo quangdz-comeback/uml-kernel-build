@@ -63,6 +63,8 @@ jobs:
           # measurement (rule #16), and [con-read]/[feed-drain] were keyed on
           # the syscall NUMBER for as long as nobody asked.
           bash uml-nt/tests/test_diag485.sh
+          # S486: the instrument must not be blind where the answer lives.
+          bash uml-nt/tests/test_diag486.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -153,7 +155,8 @@ jobs:
             uml-nt/tests/test_lazyfile.sh uml-nt/tests/test_writeledger.sh \
             uml-nt/tests/test_resume.sh uml-nt/tests/test_guard.sh \
             uml-nt/tests/test_feedgate.sh uml-nt/tests/test_feed_arm.sh \
-            uml-nt/tests/test_diag485.sh uml-nt/tests/test_flush_at_arm.sh \
+            uml-nt/tests/test_diag485.sh uml-nt/tests/test_diag486.sh \
+            uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
             uml-nt/tests/test_syslog_peek.sh uml-nt/tests/test_flush_ctx.sh \

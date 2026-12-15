@@ -69,14 +69,18 @@ grep -q '"fd=%llu gdport=%d parked=%d pending=%d "' "$K" \
 grep -q 'eligible=%d\\n"' "$K" || { echo "FAIL: [arm-eval] has no eligible"; exit 1; }
 grep -q 'int eligible = is_mk && parked;' "$K" \
 	|| { echo "FAIL: eligible is not the gate's own predicate"; exit 1; }
-grep -q 'int in_gate = uml_nt_conn_is_login(c) || c->chain_login;' "$K" \
-	|| { echo "FAIL: the outermost condition is not named (second opinion risk)"; exit 1; }
+# S486 split the two flags out (is_login / chain_login), so the outermost
+# condition is still named exactly once, now as the OR of the two names.
+grep -q 'int is_login = uml_nt_conn_is_login(c);' "$K" \
+	|| { echo "FAIL: is_login is not named (second opinion risk)"; exit 1; }
+grep -q 'int in_gate = is_login || c->chain_login;' "$K" \
+	|| { echo "FAIL: the outermost condition is not named"; exit 1; }
 e=$(grep -n '\[arm-eval\] pid=%d' "$K" | head -1 | cut -d: -f1)
 g=$(grep -n 'if (in_gate) {' "$K" | head -1 | cut -d: -f1)
 if [ -z "$e" ] || [ -z "$g" ] || [ "$e" -ge "$g" ]; then
 	echo "FAIL: [arm-eval] is not printed before the gate"; exit 1
 fi
-grep -q 'uml_nt_con_diag_arm_eval(eligible)' "$K" \
+grep -q 'uml_nt_con_diag_arm_eval(eligible, uml_nt_console_gate.stage' "$K" \
 	|| { echo "FAIL: the eval is not counted"; exit 1; }
 
 # 4. [con-read-gate] exists for reads and says pid/fd/stage.

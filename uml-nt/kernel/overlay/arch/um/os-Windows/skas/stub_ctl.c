@@ -11426,8 +11426,13 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 	    (d->args[0] <= 2 || c->chain_login || uml_nt_conn_is_login(c)) &&
 	    c->rdgate_n < 16) {
 		c->rdgate_n++;
-		os_info("[con-read-gate] pid=%d fd=%llu stage=%d\n",
-			(int)c->pid, d->args[0], uml_nt_console_gate.stage);
+		/* S486 (5): the conn's own flags with the read — a real read from a
+		 * conn that carries neither flag can never enter the gate, and that
+		 * is the whole question after the 485 summary (eligible=0). */
+		os_info("[con-read-gate] pid=%d fd=%llu stage=%d "
+			"is_login=%d chain_login=%d\n",
+			(int)c->pid, d->args[0], uml_nt_console_gate.stage,
+			uml_nt_conn_is_login(c), (int)c->chain_login);
 	}
 	/* S77: did the login conn actually read the line we delivered? */
 	if (d->regs.rax == 0 && c->feed_arm_n > 0 && c->read_fd_n < 8) {
@@ -11480,9 +11485,15 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 					rb[0], rb[1], rb[2], rb[3]);
 			}
 		}
-		os_info("[con-read] pid=%d fd=%llu len=%llu gdport=%d\n",
+		/* S486: whose conn is it? The gate's outermost condition is
+		 * is_login || chain_login, so the read witness must carry both
+		 * flags — a bash read on a conn that carries neither can never
+		 * enter the gate no matter how many reads it makes. */
+		os_info("[con-read] pid=%d fd=%llu len=%llu gdport=%d "
+			"is_login=%d chain_login=%d\n",
 			(int)c->pid, d->args[0], d->regs.rax,
-			uml_nt_console_feed_port());
+			uml_nt_console_feed_port(),
+			uml_nt_conn_is_login(c), (int)c->chain_login);
 		/* S465: the reader's tty identity, to compare against [rd-src]. */
 		os_info("[rd-dst] pid=%d port=%d itty=%p\n", (int)c->pid,
 			uml_nt_console_feed_port(),
@@ -11558,9 +11569,17 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 		 * exactly the marker branch's predicate (is_mk && parked); in_gate is
 		 * the outermost condition itself. */
 		int eligible = is_mk && parked;
-		int in_gate = uml_nt_conn_is_login(c) || c->chain_login;
+		int is_login = uml_nt_conn_is_login(c);
+		int in_gate = is_login || c->chain_login;
+		unsigned long ae_n;
 
-		uml_nt_con_diag_arm_eval(eligible);
+		/* S486: the arm point needs the conn's own flags too (the stage
+		 * machine has no conn argument, and this is the round it runs in). */
+		uml_nt_console_note_gate_conn((int)c->pid, is_login,
+					      (int)c->chain_login);
+		uml_nt_con_diag_arm_eval(eligible, uml_nt_console_gate.stage,
+					 uml_nt_console_marker_is_pending(),
+					 uml_nt_console_marker_pid());
 		/* The line the referee reads instead of inferring: which conn, which
 		 * syscall number (NOT a return value), which fd, is the marker aimed
 		 * at this pid, is it pending, is this conn parked, and is that
@@ -11570,11 +11589,64 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 			c->arm_eval_n++;
 			os_info("[arm-eval] pid=%d target=%d stage=%d nr=%llu "
 				"fd=%llu gdport=%d parked=%d pending=%d "
+				"is_login=%d chain_login=%d "
 				"eligible=%d\n", (int)c->pid,
 				uml_nt_console_marker_pid(),
 				uml_nt_console_gate.stage, nr, d->args[0],
 				uml_nt_console_feed_port(), parked,
-				uml_nt_console_marker_is_pending(), eligible);
+				uml_nt_console_marker_is_pending(),
+				is_login, (int)c->chain_login, eligible);
+		}
+		/* S486 (1): the WINDOW the 485 cap never reached. The login conn
+		 * lives through the whole chain, so its first sixteen rounds are all
+		 * stage 0/1; a round at stage >= 2 for a conn inside the gate is the
+		 * only place the marker can ever become eligible. Separate counter,
+		 * separate budget: sixty-four lines of the window itself. */
+		if (in_gate && uml_nt_console_gate.stage >= 2 &&
+		    c->arm_eval_hi_n < 64) {
+			c->arm_eval_hi_n++;
+			os_info("[arm-eval] pid=%d target=%d stage=%d nr=%llu "
+				"fd=%llu gdport=%d parked=%d pending=%d "
+				"is_login=%d chain_login=%d "
+				"eligible=%d win=hi\n", (int)c->pid,
+				uml_nt_console_marker_pid(),
+				uml_nt_console_gate.stage, nr, d->args[0],
+				uml_nt_console_feed_port(), parked,
+				uml_nt_console_marker_is_pending(),
+				is_login, (int)c->chain_login, eligible);
+		}
+		/* S486 (3): a probe no cap can exhaust — every 2000 evaluations,
+		 * whatever conn and whatever stage. The last one in the log is at
+		 * most 1999 rounds behind the death; os_dump_core prints the final
+		 * one from the same counters. */
+		ae_n = uml_nt_con_diag_arm_eval_count();
+		if (ae_n % 2000 == 0)
+			os_info("[arm-probe] n=%lu stage=%d pending=%d "
+				"target=%d eligible=%d\n", ae_n,
+				uml_nt_console_gate.stage,
+				uml_nt_console_marker_is_pending(),
+				uml_nt_console_marker_pid(), eligible);
+		/* S486 (2): a stage move is a fact about the boot, not about the
+		 * conn that happens to ask next — so say WHICH conn first saw the
+		 * new value. This is the line that separates "stage 3 was set" from
+		 * "stage 3 was set and only conns outside the gate ever saw it". */
+		{
+			static int stage_seen = -1;
+			static int seen_n;
+
+			if ((int)uml_nt_console_gate.stage != stage_seen) {
+				if (seen_n < 32) {
+					seen_n++;
+					os_info("[stage-seen] stage=%d old=%d "
+						"pid=%d is_login=%d "
+						"chain_login=%d in_gate=%d\n",
+						(int)uml_nt_console_gate.stage,
+						stage_seen, (int)c->pid,
+						is_login, (int)c->chain_login,
+						in_gate);
+				}
+				stage_seen = (int)uml_nt_console_gate.stage;
+			}
 		}
 		if (in_gate) {
 			uml_nt_console_note_chain_alive(1);

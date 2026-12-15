@@ -55,6 +55,9 @@ static inline int uml_nt_heavy_on(void)
 #include <fillrehome_model.h>
 #include <ttymodel.h>
 #include <feedgate.h>
+/* S486: the feed gate's stage lives in console.c, and the exec path is where it
+ * moves to 3 — sys_execve is the only site that knows the conn that did it. */
+extern struct uml_nt_feed_gate uml_nt_console_gate;
 #include <diag_str.h>
 
 /* S429: forward declaration (definition sits with the text helpers). */
@@ -2759,7 +2762,19 @@ static unsigned long long sys_execve(struct uml_nt_stub_conn *c,
 	 * this name (mmctx_init → uml_nt_fork_seed) — the TF trace arms
 	 * for the login class only, and every pivot line names the
 	 * binary. */
-	uml_nt_exec_path_set(path);
+	{
+		int st0 = (int)uml_nt_console_gate.stage;
+
+		uml_nt_exec_path_set(path);
+		/* S486 (2): the stage machine's move, with the conn that caused it.
+		 * Task 486's hypothesis H says the conn that becomes bash does not
+		 * carry chain_login, so the value may move while the gate stays
+		 * shut — this line and [stage-seen] say which of the two happened. */
+		uml_nt_console_note_stage(st0, (int)uml_nt_console_gate.stage,
+					  (int)c->pid,
+					  uml_nt_conn_is_login(c),
+					  (int)c->chain_login, "exec");
+	}
 
 	rc = kernel_execve(path, kargv, kenvp);
 	kvfree(kargv);

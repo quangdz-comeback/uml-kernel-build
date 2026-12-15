@@ -56,7 +56,15 @@ void uml_nt_console_note_chain_alive(int on);
  * These counters say what actually happened; flush_in vs flush_out says whether
  * the flush RETURNED (the lock-recursion/sleep hypothesis of 485). */
 unsigned long long uml_nt_con_diag_seq(void);
-void uml_nt_con_diag_arm_eval(int eligible);
+/* S486: (eligible, stage, pending, target) — the last evaluation is kept so the
+ * summary can print one [arm-probe] at the end of the run. */
+void uml_nt_con_diag_arm_eval(int eligible, int stage, int pending, int target);
+unsigned long uml_nt_con_diag_arm_eval_count(void);
+/* S486: the stage machine's own voice — the conn flags come from the gate
+ * round the arm point is in (uml_nt_console_note_gate_conn). */
+void uml_nt_console_note_gate_conn(int pid, int is_login, int chain_login);
+void uml_nt_console_note_stage(int old_stage, int new_stage, int pid,
+			       int is_login, int chain_login, const char *why);
 void uml_nt_con_diag_flush_in(void);
 void uml_nt_con_diag_flush_out(void);
 void uml_nt_con_diag_arm_commit(void);

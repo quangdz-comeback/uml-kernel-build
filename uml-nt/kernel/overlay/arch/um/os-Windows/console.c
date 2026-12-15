@@ -80,6 +80,13 @@ struct uml_nt_con_diag {
 	unsigned long read_unchanged;
 	unsigned long read_contract_violation;
 	unsigned long tty_inserted;
+	/* S486: the state the LAST evaluation saw — the summary prints one
+	 * [arm-probe] from it, so the run always ends with the gate's own view
+	 * even when the periodic probe's last multiple is 2000 evals behind. */
+	int last_stage;
+	int last_pending;
+	int last_target;
+	int last_eligible;
 };
 static struct uml_nt_con_diag g_diag;
 static unsigned long long g_rd_seq;
@@ -89,11 +96,56 @@ unsigned long long uml_nt_con_diag_seq(void)
 	return ++g_rd_seq;
 }
 
-void uml_nt_con_diag_arm_eval(int eligible)
+unsigned long uml_nt_con_diag_arm_eval_count(void)
+{
+	return g_diag.arm_eval;
+}
+
+void uml_nt_con_diag_arm_eval(int eligible, int stage, int pending, int target)
 {
 	g_diag.arm_eval++;
 	if (eligible)
 		g_diag.arm_eligible++;
+	g_diag.last_stage = stage;
+	g_diag.last_pending = pending;
+	g_diag.last_target = target;
+	g_diag.last_eligible = eligible;
+}
+
+/* ---- S486: the stage machine says when it moves -------------------------- */
+/* Task 486 exists because 485's instrument was blind exactly where the answer
+ * lives: 48 [arm-eval] lines, three conns x sixteen rounds, all at stage 0/1 —
+ * the per-conn cap ran out during boot and the login conn lives through the
+ * whole chain (agetty -> login -> exec -> bash), so nothing at stage >= 2 was
+ * ever printed. Two more doors: one line per CHANGE (with the conn's own
+ * flags), and one per 2000 evaluations, which no cap can exhaust. */
+static int g_stage_set_n;
+/* The gate conn of the round the arm point is in — set by the syscall path
+ * every round, so a stage move can name the conn that caused it even though
+ * uml_nt_console_arm_feed has no conn argument. */
+static int g_gate_pid = -1;
+static int g_gate_is_login = -1;
+static int g_gate_chain = -1;
+
+void uml_nt_console_note_gate_conn(int pid, int is_login, int chain_login)
+{
+	g_gate_pid = pid;
+	g_gate_is_login = is_login;
+	g_gate_chain = chain_login;
+}
+
+void uml_nt_console_note_stage(int old_stage, int new_stage, int pid,
+			       int is_login, int chain_login, const char *why)
+{
+	if (old_stage == new_stage)
+		return;
+	if (g_stage_set_n < 32) {
+		g_stage_set_n++;
+		os_info("[stage-set] stage=%d pid=%d is_login=%d "
+			"chain_login=%d old=%d why=%s\n", new_stage, pid,
+			is_login, chain_login, old_stage,
+			why != NULL ? why : "?");
+	}
 }
 
 void uml_nt_con_diag_flush_in(void) { g_diag.flush_in++; }
@@ -138,7 +190,21 @@ unsigned int uml_nt_con_diag_format(char *buf, unsigned int cap)
 void uml_nt_con_diag_summary(void)
 {
 	char buf[384];
-	unsigned int n = uml_nt_con_diag_format(buf, sizeof(buf));
+	unsigned int n;
+
+	/* S486: the periodic probe prints every 2000 evaluations, so its last
+	 * line can be up to 1999 rounds behind the death. This one is the gate's
+	 * own view at the moment the run ends — same fields, no cap. */
+	n = (unsigned int)snprintf(buf, sizeof(buf),
+		"[arm-probe] n=%lu stage=%d pending=%d target=%d eligible=%d\n",
+		g_diag.arm_eval, g_diag.last_stage, g_diag.last_pending,
+		g_diag.last_target, g_diag.last_eligible);
+	if (n < 0)
+		n = 0;
+	if (n >= (int)sizeof(buf))
+		n = sizeof(buf) - 1;
+	nt_console_write(buf, n);
+	n = uml_nt_con_diag_format(buf, sizeof(buf));
 
 	/* Direct write, no console lock beyond nt_console_write's own: this is
 	 * called from the terminating path (os_dump_core) where os_info's
@@ -636,8 +702,12 @@ int uml_nt_console_arm_feed(void)
 	/* S479: a pending marker belongs to one pid and must not be gated on the
 	 * text matcher's stage — bash prints no prompt, so it never arms by text. */
 	if (!uml_nt_console_marker_is_pending() &&
-	    uml_nt_console_gate.stage == 0)
+	    uml_nt_console_gate.stage == 0) {
 		uml_nt_console_gate.stage = 1;
+		/* S486: the first stage move, with the conn that asked. */
+		uml_nt_console_note_stage(0, 1, g_gate_pid, g_gate_is_login,
+					  g_gate_chain, "arm-feed");
+	}
 	uml_nt_console_gate.armed = 1;
 	/* S84: DELIVER HERE. This is the arm point — the conn's own syscall
 	 * handler, before the guest parks in ppoll — so the line's delivery runs
