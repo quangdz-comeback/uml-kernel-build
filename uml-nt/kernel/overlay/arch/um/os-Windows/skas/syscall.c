@@ -5557,6 +5557,34 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		}
 		if (c->rd_pre_ok && post_ok)
 			delta = (post_hash != c->rd_pre_hash);
+		/* S498: the read and its ANSWER, for the conn that owns the login
+		 * chain. 497's wall was a return value nobody printed: bash left
+		 * after a read that answered 0, and the only line about it was the
+		 * generic [rd-out]. Both halves are named here, with the console
+		 * tty's own state, so "EOF" can be attributed (hung up vs zero
+		 * timeout vs a real hangup in progress) instead of guessed. */
+		if (c->chain_login || uml_nt_conn_is_login(c)) {
+			int tcount = -1, thung = -1, thup = -1;
+			int stage = uml_nt_console_gate.stage;
+
+			uml_nt_console_tty_state(uml_nt_console_feed_port(),
+						 &tcount, &thung, &thup);
+			if (c->con_read_n < 32) {
+				c->con_read_n++;
+				os_info("[con-read] pid=%d fd=%llu ret=%lld req=%llu "
+					"stage=%d tty_count=%d\n",
+					(int)c->pid, rfd, (long long)ret, rreq,
+					stage, tcount);
+			}
+			if ((long long)ret == 0 && c->con_eof_n < 8) {
+				c->con_eof_n++;
+				os_info("[con-eof] pid=%d fd=%llu stage=%d "
+					"tty_count=%d hung=%d hupping=%d req=%llu "
+					"— a console read answered EOF\n",
+					(int)c->pid, rfd, stage, tcount, thung, thup,
+					rreq);
+			}
+		}
 		if (c->rd_out_n < 32) {
 			c->rd_out_n++;
 			os_info("[rd-out] seq=%llu pid=%d nr=%llu fd=%llu "

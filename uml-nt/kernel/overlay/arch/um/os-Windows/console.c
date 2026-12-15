@@ -423,6 +423,8 @@ int uml_nt_console_deliver_marker_now(int pid)
 	struct tty_struct *wt;
 	int port;
 	unsigned k;
+	unsigned inserted = 0, ports = 0;
+	int pi;
 
 	/* S481: nothing may be delivered before the marker is armed for a pid.
 	 * The 479 branch ran with g_mk_pid == 0 and handed the marker to the first
@@ -436,14 +438,32 @@ int uml_nt_console_deliver_marker_now(int pid)
 		tty_ldisc_flush(wt);
 		os_info("[feed-stage] ldisc-flushed pid=%d port=%d\n", pid, port);
 	}
-	for (k = 0; k < sizeof(mk) - 1; k++)
-		tty_insert_flip_string(&g_port[port], &mk[k], 1);
-	uml_nt_con_diag_inserted((unsigned int)sizeof(mk) - 1);	/* S485 */
-	tty_flip_buffer_push(&g_port[port]);
+	/* S498: EVERY OPEN CONSOLE PORT GETS THE LINE, and its input queue is
+	 * flushed first. 497's marker went to the port nt_con_pick_port() chose
+	 * (1) and the shell's own reads came back with other bytes (832-byte
+	 * chunks of fed junk) and then 0 — so "the marker was inserted" is not
+	 * the same statement as "the reader got the marker". A console line
+	 * handed to the minor nobody reads is a line not delivered; on the minor
+	 * the reader holds it is exactly one line. */
+	for (pi = 0; pi < (int)(sizeof(g_port) / sizeof(g_port[0])); pi++) {
+		struct tty_struct *t = READ_ONCE(g_port[pi].itty);
+
+		if (t == NULL)
+			continue;
+		tty_ldisc_flush(t);
+		for (k = 0; k < sizeof(mk) - 1; k++)
+			tty_insert_flip_string(&g_port[pi], &mk[k], 1);
+		tty_flip_buffer_push(&g_port[pi]);
+		wake_up_interruptible(&t->read_wait);
+		uml_nt_con_diag_inserted((unsigned int)sizeof(mk) - 1);
+		inserted += (unsigned int)sizeof(mk) - 1;
+		ports++;
+	}
 	g_mk_done = 1;
 	g_mk_pending = 0;
-	os_info("[feed-arm] pid=%d MARKER first8=%c%c%c%c%c%c%c%c\n",
-		pid, mk[0], mk[1], mk[2], mk[3], mk[4], mk[5], mk[6], mk[7]);
+	os_info("[feed-arm] pid=%d MARKER ports=%u bytes=%u first8="
+		"%c%c%c%c%c%c%c%c\n", pid, ports, inserted,
+		mk[0], mk[1], mk[2], mk[3], mk[4], mk[5], mk[6], mk[7]);
 	return 1;
 }
 
@@ -485,7 +505,16 @@ int nt_con_deliver_stage(int dport)
 		"", "root\n", "root\n", "echo LOGIN-OK\n"
 	};
 	unsigned si = (unsigned)uml_nt_console_gate.stage;
-	const char *sl = (si < 4) ? sfe[si] : "";
+	const char *sl;
+
+	/* S498: the stage-3 line belongs to the SHELL. 497 measured it going to
+	 * /bin/login's own park ([feed-arm] pid 3404 nr=7 stage=3 line=5) after
+	 * the shell had already exited — the marker reached the wrong reader and
+	 * the shell never saw it. A login conn asking for input at stage 3 is
+	 * waiting for the shell's exit, not for a command. */
+	if (si == 3 && g_gate_is_login == 1)
+		return 0;
+	sl = (si < 4) ? sfe[si] : "";
 	unsigned sll = 0;
 	unsigned k;
 
@@ -693,6 +722,26 @@ void *uml_nt_console_port_itty(int port)
 int uml_nt_console_feed_port(void)
 {
 	return g_feed_dport;
+}
+
+/* S498: what the console tty a reader is on looks like right now. A console
+ * read that returned 0 must be attributable: "hung up" and "zero timeout" are
+ * different repairs, and the referee has to be able to tell them apart. */
+void uml_nt_console_tty_state(int port, int *count, int *hunged, int *hupping)
+{
+	struct tty_struct *tty;
+
+	*count = -1;
+	*hunged = -1;
+	*hupping = -1;
+	if (port < 0 || port >= (int)(sizeof(g_port) / sizeof(g_port[0])))
+		return;
+	tty = READ_ONCE(g_port[port].itty);
+	if (tty == NULL)
+		return;
+	*count = tty->count;
+	*hunged = test_bit(TTY_HUPPED, &tty->flags) ? 1 : 0;
+	*hupping = test_bit(TTY_HUPPING, &tty->flags) ? 1 : 0;
 }
 
 int uml_nt_console_arm_feed(void)

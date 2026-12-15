@@ -96,12 +96,12 @@ grep -q 'uml_nt_signal_check_pre(struct uml_nt_stub_conn \*c)' "$P" \
 
 BODY=$(awk '/^int uml_nt_pump_conn\(/,/^}/' "$C")
 [ -n "$BODY" ] || { echo "FAIL: empty pump"; exit 1; }
-printf '%s\n' "$BODY" | grep -q 'uml_nt_signal_check_pre(c)' \
+grep -q 'uml_nt_signal_check_pre(c)' <<<"$BODY" \
 	|| { echo "FAIL: the pump has no pre-service work point"; exit 1; }
 # it fires on a real trap with a DRAINED plan (timing), for a task-backed conn
-printf '%s\n' "$BODY" | grep -q 'c->plan_left == 0' \
+grep -q 'c->plan_left == 0' <<<"$BODY" \
 	|| { echo "FAIL: the pre-service point does not require a drained plan"; exit 1; }
-printf '%s\n' "$BODY" | grep -q 'uml_nt_sig_work_flags() != 0' \
+grep -q 'uml_nt_sig_work_flags() != 0' <<<"$BODY" \
 	|| { echo "FAIL: the pre-service point does not look at the thread's work mask"; exit 1; }
 # ... and it comes BEFORE the trap is served
 PRE=$(printf '%s\n' "$BODY" | grep -n 'uml_nt_signal_check_pre(c)' | head -1 | cut -d: -f1)
@@ -110,7 +110,7 @@ if [ -z "$PRE" ] || [ -z "$SRV" ] || [ "$PRE" -ge "$SRV" ]; then
 	echo "FAIL: the work point does not precede the service ($PRE/$SRV)"; exit 1
 fi
 # a delivered signal means the trap is NOT served this round
-printf '%s\n' "$BODY" | grep -q 'work_pre' \
+grep -q 'work_pre' <<<"$BODY" \
 	|| { echo "FAIL: no delivery flag skipping the service"; exit 1; }
 
 # ---- 3. the trap survives the early delivery -----------------------------
@@ -146,11 +146,11 @@ grep -q 'sigsrc_n < 8' "$P22" || { echo "FAIL: [sig-src] is not budgeted to eigh
 
 # ---- 5. no loosening: SIGTTIN stays out of the drop rule -----------------
 W=$(awk '/^static unsigned long long call_vfs\(/,/^}/' "$S")
-printf '%s\n' "$W" | grep -q 'uml_nt_sig_default_ign_or_cont(sig)' \
+grep -q 'uml_nt_sig_default_ign_or_cont(sig)' <<<"$W" \
 	|| { echo "FAIL: the drop rule is not limit-checked"; exit 1; }
-printf '%s\n' "$W" | grep -q '\[sig-check\]' || { echo "FAIL: [sig-check] was removed"; exit 1; }
-printf '%s\n' "$W" | grep -q '\[sig-drop\]' || { echo "FAIL: [sig-drop] was removed"; exit 1; }
-if printf '%s\n' "$W" | grep -q 'sig == 21\|SIGTTIN'; then
+grep -q '\[sig-check\]' <<<"$W" || { echo "FAIL: [sig-check] was removed"; exit 1; }
+grep -q '\[sig-drop\]' <<<"$W" || { echo "FAIL: [sig-drop] was removed"; exit 1; }
+if grep -q 'sig == 21\|SIGTTIN' <<<"$W"; then
 	echo "FAIL: SIGTTIN is named in the return path — the fix is delivery, not a swallow"; exit 1
 fi
 

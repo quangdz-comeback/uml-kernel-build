@@ -312,6 +312,8 @@ struct uml_nt_stub_conn {
 	unsigned int rd_pre_hash;	/* S485: pre-image fingerprint */
 	unsigned int rd_in_n;		/* S485: [rd-in] records */
 	unsigned int rd_out_n;		/* S485: [rd-out]/[rd-delta] records */
+	unsigned int con_read_n;	/* S498: [con-read] with the ANSWER */
+	unsigned int con_eof_n;		/* S498: [con-eof] (a console read of 0) */
 	unsigned int rdgate_n;		/* S485: [con-read-gate] records */
 	unsigned int arm_eval_n;	/* S485: [arm-eval] records (first 16) */
 	unsigned int arm_eval_hi_n;	/* S486: [arm-eval] at stage >= 2 (64) */

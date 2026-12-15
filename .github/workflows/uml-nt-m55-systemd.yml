@@ -593,23 +593,23 @@ jobs:
             done
           ) &
           ETW_WATCH=$!
-          {
-            i=0
-            while [ $i -lt 36 ]; do
-              if [ "${{ inputs.feed }}" != "false" ]; then
-                printf 'root\n'; sleep 1
-                printf 'root\n'; sleep 1
-                printf 'echo LOGIN-OK\n'
-                sleep 23
-              else
-                sleep 26
-              fi
-              i=$((i+1))
-            done
+          # S498: THE HOST FEEDS NOTHING. The 25 s trickle of
+          # root/root/echo LOGIN-OK was the junk in the console queue: with
+          # autologin the chain never asks for a username, so those bytes were
+          # never consumed by the prompt they were aimed at. They accumulated
+          # (497: the shell's first reads came back as 832-byte chunks of them)
+          # and the marker was handed to login instead of the shell. The
+          # kernel's own stage machine delivers what the chain needs, and the
+          # marker ONCE at the shell's first park on its console fd.
+          # stdin stays OPEN and silent (sleep through a process substitution,
+          # not a pipeline: a pipeline would keep this step alive for the whole
+          # sleep after the launcher exits) so the console reader never sees a
+          # host EOF either.
           # -k 30: if the launcher ignores TERM we still get the log back —
           # an instrument that can hang forever costs the whole run's
           # evidence (referee 40794805029 lost everything at 1h01m).
-          } | bash bounded-run.sh ${{ inputs.debugger && '1800' || '1500' }} ./launcher.exe ../../build/vmlinux \
+          bash bounded-run.sh ${{ inputs.debugger && '1800' || '1500' }} ./launcher.exe ../../build/vmlinux \
+            < <(exec sleep ${{ inputs.debugger && '1800' || '1500' }}) \
             "uml_nt_stub=$(cygpath -w "$(pwd)/../stub/stub.exe")" \
             "ubd0=$(cygpath -w ../../rootfs-img/base-debian-bookworm.img)" \
             "mem=${{ inputs.mem_mb || '192' }}M" \

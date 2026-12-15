@@ -100,6 +100,9 @@ jobs:
           # SIGTTIN was never DEQUEUED because the loop was gated on an empty
           # view plan. Rule, work point, and the no-loosening guard.
           bash uml-nt/tests/test_sig_at_syscall_exit.sh
+          # S498: a console read must never answer EOF (the shell exits on the
+          # first one) — the park rule, the source patch, and the one-line marker.
+          bash uml-nt/tests/test_con_no_eof.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -200,6 +203,7 @@ jobs:
             uml-nt/tests/test_child_state.sh uml-nt/tests/test_sig_shared_clear.sh \
             uml-nt/tests/test_console_no_sigttin.sh \
             uml-nt/tests/test_sig_at_syscall_exit.sh \
+            uml-nt/tests/test_con_no_eof.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

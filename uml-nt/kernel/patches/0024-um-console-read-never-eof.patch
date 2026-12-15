@@ -1,0 +1,143 @@
+From: uml-nt <uml-nt@example.invalid>
+Subject: [PATCH 0024] um: a console read never reports EOF
+
+Referee 497: the login chain reached a real shell — agetty -> /bin/login -> PAM
+session opened -> execve(/bin/bash) -> bash ran its profile -> then bash LEFT,
+and login logged "session closed". The cause is one number: the console read
+returned 0. In this port the console is the chain's only stdin, so a 0 return is
+EOF, and a shell exits on its first EOF.
+
+n_tty answers "no data, stop here" with 0 from three places in
+n_tty_wait_for_input(): a hung-up file, a hangup in progress, and an expired
+zero timeout (VMIN=0/VTIME=0 is poll semantics, not EOF), plus the 0-timeout
+shape n_tty_read computes for MIN_CHAR==0. For a pipe that is right; for a
+console it hands the reader an EOF that no writer ever meant. A console has no
+writer to lose, so the answer becomes PARK: the timeout resets to forever (a
+pending signal still interrupts the wait, so a killed task is not wedged), and
+each reason speaks once, budgeted, as [con-eof] — the referee can tell
+"hung-up-file" from "hupping" from "zero-timeout(vmin0)".
+
+The no-ldisc path in tty_read() is named too ([con-eof] why=no-ldisc): if the
+console is hung up under a live reader, that line says so instead of leaving a
+silent 0 behind hung_up_tty_read().
+
+--- a/drivers/tty/n_tty.c
++++ b/drivers/tty/n_tty.c
+@@ -2181,16 +2181,64 @@
+ {
+ 	if (test_bit(TTY_OTHER_CLOSED, &tty->flags))
+ 		return -EIO;
+-	if (tty_hung_up_p(file))
+-		return 0;
+-	/*
+-	 * Abort readers for ttys which never actually get hung up.
+-	 * See __tty_hangup().
++	/* S498: A CONSOLE READ NEVER REPORTS EOF.
++	 *
++	 * The three returns below are all "no data, stop here" answers: a hung up
++	 * file, a hangup in progress, or an expired zero timeout (VMIN=0/VTIME=0
++	 * — a 0-timeout read is poll semantics, not EOF). For a file on a pipe
++	 * that is correct; for THIS port's console it is fatal, because the
++	 * console is the login chain's only stdin: a 0 return is read as EOF and
++	 * the shell exits on its first read (referee 497: bash ran, then left
++	 * after `ret=0` on its console fd, and login closed the session).
++	 *
++	 * A console has no writer to lose: byteEOF is never news it should get.
++	 * So the answer becomes "park": reset the timeout to forever, say why
++	 * (once per reason, budgeted), and let the wait below do its job. A
++	 * signal still interrupts it (the signal_pending() path below), so a
++	 * stopped/killed task is not wedged by this.
+ 	 */
+-	if (test_bit(TTY_HUPPING, &tty->flags))
+-		return 0;
+-	if (!*timeout)
+-		return 0;
++	if (tty->driver && tty->driver->type == TTY_DRIVER_TYPE_CONSOLE) {
++		static int eof_hung, eof_hupping, eof_zero;
++		const char *why = NULL;
++		int said = 0;
++
++		if (tty_hung_up_p(file)) {
++			why = "hung-up-file";
++			said = eof_hung++ < 4;
++		} else if (test_bit(TTY_HUPPING, &tty->flags)) {
++			why = "hupping";
++			said = eof_hupping++ < 4;
++		} else if (!*timeout) {
++			why = "zero-timeout(vmin0)";
++			said = eof_zero++ < 4;
++		}
++		if (why != NULL) {
++			if (said)
++				pr_info("[con-eof] tty=%s why=%s vmin=%u vtime=%u "
++					"icanon=%d count=%d — a console read "
++					"PARKS, it never returns 0\n",
++					tty->driver->name ? tty->driver->name : "?",
++					why,
++					(unsigned)MIN_CHAR(tty),
++					(unsigned)TIME_CHAR(tty),
++					tty->disc_data ?
++						(int)((struct n_tty_data *)
++							tty->disc_data)->icanon : -1,
++					tty->count);
++			*timeout = MAX_SCHEDULE_TIMEOUT;
++		}
++	} else {
++		if (tty_hung_up_p(file))
++			return 0;
++		/*
++		 * Abort readers for ttys which never actually get hung up.
++		 * See __tty_hangup().
++		 */
++		if (test_bit(TTY_HUPPING, &tty->flags))
++			return 0;
++		if (!*timeout)
++			return 0;
++	}
+ 	if (tty_io_nonblock(tty, file))
+ 		return -EAGAIN;
+ 	if (signal_pending(current))
+@@ -2266,6 +2314,13 @@
+ 			timeout = (HZ / 10) * TIME_CHAR(tty);
+ 			minimum = 1;
+ 		}
++		/* S498: VMIN=0/VTIME=0 is a 0-timeout read — poll semantics that
++		 * end as a 0 return. Fine as a poll; fatal as a console's EOF.
++		 * The console's reader parks until there is something to hand
++		 * it (see n_tty_wait_for_input). */
++		if (timeout == 0 && tty->driver &&
++		    tty->driver->type == TTY_DRIVER_TYPE_CONSOLE)
++			timeout = MAX_SCHEDULE_TIMEOUT;
+ 	}
+ 
+ 	packet = tty->ctrl.packet;
+--- a/drivers/tty/tty_io.c
++++ b/drivers/tty/tty_io.c
+@@ -917,8 +917,26 @@
+ 	 * situation.
+ 	 */
+ 	ld = tty_ldisc_ref_wait(tty);
+-	if (!ld)
++	if (!ld) {
++		/* S498: name this path. A console whose ldisc is gone answers 0
++		 * through hung_up_tty_read — the same EOF the shell dies on. If
++		 * [con-eof] ever says why=no-ldisc, the console was hung up
++		 * under a live reader and THAT is the repair site. */
++		if (tty->driver &&
++		    tty->driver->type == TTY_DRIVER_TYPE_CONSOLE) {
++			static int no_ldisc_n;
++
++			if (no_ldisc_n++ < 8)
++				pr_info("[con-eof] tty=%s why=no-ldisc "
++					"count=%d hupping=%d — the console "
++					"has no line discipline\n",
++					tty->driver->name ?
++						tty->driver->name : "?",
++					tty->count,
++					test_bit(TTY_HUPPING, &tty->flags));
++		}
+ 		return hung_up_tty_read(iocb, to);
++	}
+ 	ret = -EIO;
+ 	if (ld->ops->read)
+ 		ret = iterate_tty_read(ld, tty, file, to);
