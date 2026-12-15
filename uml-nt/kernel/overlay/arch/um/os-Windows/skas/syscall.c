@@ -4307,6 +4307,18 @@ struct uml_nt_snap {
 _Static_assert(sizeof(struct uml_nt_snap) <= 512,
 	       "the handler snapshot must fit comfortably on the kernel stack");
 
+/* S485: the destination fingerprint — 32 bytes, FNV-1a. A hash, not the bytes:
+ * the delta question is binary (same or not), and the buffer may hold anything. */
+static unsigned int uml_nt_rd_fp32(const unsigned char *p, unsigned int n)
+{
+	unsigned int h = 2166136261u;
+	unsigned int i;
+
+	for (i = 0; i < n; i++)
+		h = (h ^ (unsigned int)p[i]) * 16777619u;
+	return h;
+}
+
 void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 			   struct uml_nt_stub_data *d)
 {
@@ -4353,6 +4365,52 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		    uml_nt_phys_read_checked(c, (unsigned long long)rb_off,
 					     c->rd_before, 8) == 0)
 			c->rd_before_ok = 1;
+	}
+	/* S485: the READ TRANSACTION starts HERE, before the switch serves it.
+	 * The 484 log settled the phase question: at a syscall trap d->regs.rax
+	 * is the SYSCALL NUMBER, so the old [con-read] "fd=1 len=262" was
+	 * newfstatat(1, "", buf, AT_EMPTY_PATH) and its "PS1" was the rodata
+	 * after the empty pathname — a read is nr == 0, and only nr == 0 gets a
+	 * transaction. The fd set is widened past 0-2 because the login chain's
+	 * own console read is fd 4 ([read-fd] pid=6484 fd=4 in the same log): a
+	 * gate that only looks at 0-2 cannot see the read it waits for.
+	 *
+	 * Everything needed at COMPLETION is copied into the conn NOW. A read may
+	 * block, and by the time it returns d may be unmapped (S458) — the
+	 * completion must never read d->args or regs for these again. */
+	c->rd_txn_valid = 0;
+	if (nr == 0 && (s->args[0] <= 2 || c->chain_login ||
+			uml_nt_conn_is_login(c))) {
+		unsigned long long req = s->args[2];
+		unsigned int pn = req > 32 ? 32u : (unsigned int)req;
+		unsigned char pre[32];
+		int pre_ok = 0;
+
+		memset(pre, 0, sizeof(pre));
+		if (s->args[1] != 0 && pn != 0) {
+			long off = uml_nt_vma_translate(c->mm, s->args[1], pn);
+
+			if (off >= 0 &&
+			    uml_nt_phys_read_checked(c,
+						     (unsigned long long)off,
+						     pre, pn) == 0)
+				pre_ok = 1;
+		}
+		c->rd_txn_seq = uml_nt_con_diag_seq();
+		c->rd_txn_fd = s->args[0];
+		c->rd_txn_buf = s->args[1];
+		c->rd_txn_req = req;
+		c->rd_pre_n = pn;
+		c->rd_pre_ok = (unsigned int)pre_ok;
+		c->rd_pre_hash = pre_ok ? uml_nt_rd_fp32(pre, pn) : 0;
+		c->rd_txn_valid = 1;
+		if (c->rd_in_n < 32) {
+			c->rd_in_n++;
+			os_info("[rd-in] seq=%llu pid=%d nr=%llu fd=%llu "
+				"port=%d buf=0x%llx req=%llu\n",
+				c->rd_txn_seq, (int)c->pid, nr, s->args[0],
+				uml_nt_console_feed_port(), s->args[1], req);
+		}
 	}
 	unsigned long long ret;
 	struct uml_nt_uacc_sink sink;
@@ -5188,6 +5246,65 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		goto out;
 	}
 	s->retval = ret;
+	/* S485: the read COMPLETES here. Everything printed below comes from the
+	 * copy saved at ENTRY — not one d->args, not one d->regs field — because
+	 * the syscall may have blocked and the shared block may be gone (S458).
+	 * That is also the answer to Astra's (a): 262 could never be the return
+	 * of read(0, buf, 62), and this witness cannot make that mistake — it
+	 * prints nr=0 by construction and the REQUESTED count with the return. */
+	if (nr == 0 && c->rd_txn_valid) {
+		unsigned long long seq = c->rd_txn_seq;
+		unsigned long long rfd = c->rd_txn_fd;
+		unsigned long long rbuf = c->rd_txn_buf;
+		unsigned long long rreq = c->rd_txn_req;
+		unsigned int pn = c->rd_pre_n;
+		unsigned char post[32];
+		unsigned int post_hash = 0;
+		int post_ok = 0;
+		int delta = -1; /* unmeasured */
+
+		c->rd_txn_valid = 0;
+		memset(post, 0, sizeof(post));
+		if (rbuf != 0 && pn != 0) {
+			long off = uml_nt_vma_translate(c->mm, rbuf, pn);
+
+			if (off >= 0 &&
+			    uml_nt_phys_read_checked(c,
+						     (unsigned long long)off,
+						     post, pn) == 0) {
+				post_ok = 1;
+				post_hash = uml_nt_rd_fp32(post, pn);
+			}
+		}
+		if (c->rd_pre_ok && post_ok)
+			delta = (post_hash != c->rd_pre_hash);
+		if (c->rd_out_n < 32) {
+			c->rd_out_n++;
+			os_info("[rd-out] seq=%llu pid=%d nr=%llu fd=%llu "
+				"port=%d buf=0x%llx req=%llu ret=%lld\n",
+				seq, (int)c->pid, 0ULL, rfd,
+				uml_nt_console_feed_port(), rbuf, rreq,
+				(long long)ret);
+			/* A1, done the way 484 asked: same 32 bytes at the same VA,
+			 * before and after the completion. ret>0 with changed=0 is the
+			 * read that returned bytes and wrote none of them. pre_ok=0
+			 * means the pre-image was unreadable (a hole), so the pair
+			 * cannot decide — and says so instead of guessing. */
+			os_info("[rd-delta] seq=%llu req=%llu ret=%lld pre=%08x "
+				"post=%08x changed=%d pre_ok=%u post_ok=%u\n",
+				seq, rreq, (long long)ret, c->rd_pre_hash,
+				post_hash, delta > 0 ? 1 : 0, c->rd_pre_ok,
+				(unsigned int)post_ok);
+			if ((long long)ret > (long long)rreq) {
+				uml_nt_con_diag_contract();
+				os_info("[rd-contract] seq=%llu req=%llu ret=%lld\n",
+					seq, rreq, (long long)ret);
+			}
+		} else if ((long long)ret > (long long)rreq) {
+			uml_nt_con_diag_contract();
+		}
+		uml_nt_con_diag_read((long long)ret, delta);
+	}
 	/* Shelley 301: after the handler has answered, before anything else
 	 * touches the round. The witness is read-only and never gated on the
 	 * debugger/veh_window levers. */

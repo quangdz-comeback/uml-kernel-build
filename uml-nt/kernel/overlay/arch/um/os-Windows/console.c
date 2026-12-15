@@ -60,6 +60,92 @@
 
 struct uml_nt_feed_gate uml_nt_console_gate;
 
+/* ---- S485: the measurement counters ------------------------------------- */
+/* One commit, instruments only: the 484 log showed the console witnesses were
+ * keyed on d->regs.rax = the SYSCALL NUMBER (n=262 = newfstatat(1,"",...)), so
+ * "PS1 in the buffer" proved nothing and "no to=4" could not be separated from
+ * "no read". These counters are the sentence the log owes the next round: how
+ * often the gate was evaluated, how often it was eligible, whether the flush
+ * RETURNED (Astra: flush may not come back — lock recursion / sleep in the
+ * ldisc called from the syscall handler), and whether a read that returned
+ * bytes actually left them in the destination buffer (A1). */
+struct uml_nt_con_diag {
+	unsigned long arm_eval;
+	unsigned long arm_eligible;
+	unsigned long flush_in;
+	unsigned long flush_out;
+	unsigned long arm_commit;
+	unsigned long read_complete;
+	unsigned long read_positive;
+	unsigned long read_unchanged;
+	unsigned long read_contract_violation;
+	unsigned long tty_inserted;
+};
+static struct uml_nt_con_diag g_diag;
+static unsigned long long g_rd_seq;
+
+unsigned long long uml_nt_con_diag_seq(void)
+{
+	return ++g_rd_seq;
+}
+
+void uml_nt_con_diag_arm_eval(int eligible)
+{
+	g_diag.arm_eval++;
+	if (eligible)
+		g_diag.arm_eligible++;
+}
+
+void uml_nt_con_diag_flush_in(void) { g_diag.flush_in++; }
+void uml_nt_con_diag_flush_out(void) { g_diag.flush_out++; }
+void uml_nt_con_diag_arm_commit(void) { g_diag.arm_commit++; }
+void uml_nt_con_diag_contract(void) { g_diag.read_contract_violation++; }
+
+void uml_nt_con_diag_read(long long ret, int delta)
+{
+	g_diag.read_complete++;
+	if (ret > 0) {
+		g_diag.read_positive++;
+		/* delta == 0 is the A1 signature: bytes were returned and the
+		 * destination is byte-identical to before. */
+		if (delta == 0)
+			g_diag.read_unchanged++;
+	}
+}
+
+void uml_nt_con_diag_inserted(unsigned int n)
+{
+	g_diag.tty_inserted += n;
+}
+
+unsigned int uml_nt_con_diag_format(char *buf, unsigned int cap)
+{
+	int n = snprintf(buf, cap,
+		"[diag-summary] arm_eval=%lu arm_eligible=%lu flush_in=%lu "
+		"flush_out=%lu arm_commit=%lu read_complete=%lu "
+		"read_positive=%lu read_unchanged=%lu "
+		"read_contract_violation=%lu tty_inserted=%lu\n",
+		g_diag.arm_eval, g_diag.arm_eligible, g_diag.flush_in,
+		g_diag.flush_out, g_diag.arm_commit, g_diag.read_complete,
+		g_diag.read_positive, g_diag.read_unchanged,
+		g_diag.read_contract_violation, g_diag.tty_inserted);
+
+	if (n < 0)
+		return 0;
+	return (unsigned int)n >= cap ? cap - 1 : (unsigned int)n;
+}
+
+void uml_nt_con_diag_summary(void)
+{
+	char buf[384];
+	unsigned int n = uml_nt_con_diag_format(buf, sizeof(buf));
+
+	/* Direct write, no console lock beyond nt_console_write's own: this is
+	 * called from the terminating path (os_dump_core) where os_info's
+	 * 1 KiB buffer and lock discipline are the wrong shape. */
+	nt_console_write(buf, n);
+}
+
 /* ---- tty driver -------------------------------------------------------- */
 static struct tty_driver *g_driver;
 /* Two ports: index 0 = /dev/tty0 (used by getty@tty0.service),
@@ -286,6 +372,7 @@ int uml_nt_console_deliver_marker_now(int pid)
 	}
 	for (k = 0; k < sizeof(mk) - 1; k++)
 		tty_insert_flip_string(&g_port[port], &mk[k], 1);
+	uml_nt_con_diag_inserted((unsigned int)sizeof(mk) - 1);	/* S485 */
 	tty_flip_buffer_push(&g_port[port]);
 	g_mk_done = 1;
 	g_mk_pending = 0;
@@ -452,6 +539,7 @@ void uml_nt_console_flush(int door)
 		while (total < 256 &&
 		       uml_nt_con_ring_pop(&g_con_ring, &ch, 1) == 1) {
 			tty_insert_flip_string(&g_port[g_feed_dport], &ch, 1);
+			uml_nt_con_diag_inserted(1);	/* S485 */
 			total++;
 			if (ch == '\n' || ch == '\r')
 				break;

@@ -49,6 +49,24 @@ void uml_nt_console_set_owner(int pid);
 int uml_nt_console_chain_alive(void);
 void uml_nt_console_note_chain_alive(int on);
 
+/* S485 — the measurement round. One counter set, one summary line, and the
+ * read-transaction id. The 484 log showed the console witnesses were keyed on
+ * d->regs.rax, which at a syscall trap is the syscall NUMBER: n=262 was
+ * newfstatat(1,"",...) and the "PS1" was the rodata after an empty pathname.
+ * These counters say what actually happened; flush_in vs flush_out says whether
+ * the flush RETURNED (the lock-recursion/sleep hypothesis of 485). */
+unsigned long long uml_nt_con_diag_seq(void);
+void uml_nt_con_diag_arm_eval(int eligible);
+void uml_nt_con_diag_flush_in(void);
+void uml_nt_con_diag_flush_out(void);
+void uml_nt_con_diag_arm_commit(void);
+void uml_nt_con_diag_contract(void);
+/* delta: 0 = pre==post (measured), 1 = changed (measured), -1 = unmeasured */
+void uml_nt_con_diag_read(long long ret, int delta);
+void uml_nt_con_diag_inserted(unsigned int n);
+void uml_nt_con_diag_summary(void);
+unsigned int uml_nt_con_diag_format(char *buf, unsigned int cap);
+
 /* M3.8: last-chance VEH — any native exception in the kernel process
  * prints rip/fault-address (direct NtWriteFile, no console lock —
  * the crashing thread may hold it) and terminates exit 1. Install

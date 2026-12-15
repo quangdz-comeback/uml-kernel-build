@@ -1053,6 +1053,16 @@ static LONG __attribute__((ms_abi)) uml_nt_crash_report(void *ep)
 			}
 		}
 	}
+	/* S485: the run's last sentence, even on the fatal-exception path. The
+	 * format-only half is used because this reporter must not take the console
+	 * lock (the faulting thread may hold it) — uml_nt_crash_write writes
+	 * straight to boot.stdio_out. */
+	{
+		char dbuf[384];
+		unsigned int dn = uml_nt_con_diag_format(dbuf, sizeof(dbuf));
+
+		uml_nt_crash_write(dbuf, dn);
+	}
 	if (nt != NULL)
 		nt->NtTerminateProcess(UML_NT_CURRENT_PROCESS, 1);
 	for (;;)

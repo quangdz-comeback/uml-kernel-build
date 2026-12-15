@@ -442,10 +442,14 @@ unsigned long long uml_nt_phys_miss_caller[8];
 unsigned long long uml_nt_phys_miss_pa[8];
 unsigned long long uml_nt_phys_miss_n[8];
 
-static void phys_miss_note(unsigned long long pa)
+/* S485: the call site is passed IN instead of read with a NONZERO
+ * return-address argument. Clang >= 19 rejects that outright (-Wframe-address:
+ * "unsafe" — and the unit runner builds with -Werror), and in a freestanding
+ * -O2 kernel without a guaranteed frame chain it was never the call site anyway
+ * (util.c lost the same bet on the physmem path). ra(0) taken in the CALLER is
+ * the identical value, and it is a number the compiler is allowed to produce. */
+static void phys_miss_note(unsigned long long pa, unsigned long long caller)
 {
-	unsigned long long caller = (unsigned long long)
-		(unsigned long)(unsigned long)__builtin_return_address(1);
 	int i, slot = -1;
 
 	uml_nt_phys_miss_total++;
@@ -481,7 +485,9 @@ int uml_nt_phys_block_check(const struct uml_nt_phys *p, long long off,
 	first = (int)(off >> UML_NT_PHYS_RUN_SHIFT);
 	last = (int)((off + len - 1) >> UML_NT_PHYS_RUN_SHIFT);
 	if (p->refs[first] == 0) {
-		phys_miss_note((unsigned long long)off);
+		phys_miss_note((unsigned long long)off,
+			       (unsigned long long)(unsigned long)
+			       __builtin_return_address(0));
 		return -1;
 	}
 	own = first - (int)p->span_back[first];

@@ -11415,6 +11415,20 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 	c->plan_has_retval = 0;
 	c->serve_site = UML_NT_SERVE_SYSCALL;
 	c->serve_nr = d->regs.rax;
+	/* S485: at a SYSCALL trap d->regs.rax is the SYSCALL NUMBER, not a return
+	 * value — the 484 log's [con-read] pid=2492 fd=1 "len=262" was
+	 * newfstatat(1, "", buf, AT_EMPTY_PATH), and its "PS1" was the rodata
+	 * right after the empty pathname. A read is nr == 0. Name every read on a
+	 * console fd (and on a login-chain conn, whose console fd the 484 log
+	 * showed is 4, not 0) so "the gate never armed" can be separated from "no
+	 * read happened at all". */
+	if (d->regs.rax == 0 &&
+	    (d->args[0] <= 2 || c->chain_login || uml_nt_conn_is_login(c)) &&
+	    c->rdgate_n < 16) {
+		c->rdgate_n++;
+		os_info("[con-read-gate] pid=%d fd=%llu stage=%d\n",
+			(int)c->pid, d->args[0], uml_nt_console_gate.stage);
+	}
 	/* S77: did the login conn actually read the line we delivered? */
 	if (d->regs.rax == 0 && c->feed_arm_n > 0 && c->read_fd_n < 8) {
 		c->read_fd_n++;
@@ -11494,8 +11508,27 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 				/* S483: clear BOTH queues at the arm point, so bash's
 				 * next read is empty and it parks — that is what makes
 				 * the pump able to deliver at all. */
-				(void)uml_nt_console_flush_all(nt_con_pick_port());
+				/* S485: Astra's (b) — the flush may never come back
+				 * (lock recursion / a sleeping ldisc called from the
+				 * syscall handler). One pick_port for the whole
+				 * bracket, ENTER before it and EXIT after it: an
+				 * ENTER without EXIT is a flush that did not return,
+				 * and flush_in/flush_out carry that to the summary. */
+				{
+					int aport = nt_con_pick_port();
+
+					uml_nt_con_diag_flush_in();
+					os_info("[arm-flush] ENTER pid=%d port=%d stage=%d "
+						"pending=%d\n", (int)c->pid, aport,
+						uml_nt_console_gate.stage,
+						uml_nt_console_marker_is_pending());
+					(void)uml_nt_console_flush_all(aport);
+					uml_nt_con_diag_flush_out();
+					os_info("[arm-flush] EXIT pid=%d port=%d\n",
+						(int)c->pid, aport);
+				}
 				uml_nt_console_marker_pending((int)c->pid);
+				uml_nt_con_diag_arm_commit();
 				os_info("[feed-stage] to=4 anchor=con-read "
 					"pid=%d pending\n", uml_nt_console_marker_pid());
 			} else if ((int)c->pid != uml_nt_console_marker_pid() &&
@@ -11514,48 +11547,75 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 	}
 	/* S73: a login conn parking in a wait-for-input syscall is the prompt.
 	 * Arm one line — stage machine decides which — and say so. */
-	if (uml_nt_conn_is_login(c) || c->chain_login) {
+	{
 		unsigned long long nr = d->regs.rax;
 		int parked = (nr == 7 || nr == 23 || nr == 270 || nr == 271 ||
 			      nr == 0);
 		int is_mk = uml_nt_console_marker_is_pending() &&
 			    (int)c->pid == uml_nt_console_marker_pid();
+		/* S485: BOTH predicates named once so the line below cannot be a
+		 * second opinion about what the gate is about to decide. eligible is
+		 * exactly the marker branch's predicate (is_mk && parked); in_gate is
+		 * the outermost condition itself. */
+		int eligible = is_mk && parked;
+		int in_gate = uml_nt_conn_is_login(c) || c->chain_login;
 
-		uml_nt_console_note_chain_alive(1);
+		uml_nt_con_diag_arm_eval(eligible);
+		/* The line the referee reads instead of inferring: which conn, which
+		 * syscall number (NOT a return value), which fd, is the marker aimed
+		 * at this pid, is it pending, is this conn parked, and is that
+		 * enough to be eligible. Capped per conn: the first sixteen rounds of
+		 * a gate conn are the whole story (agetty/login/bash), not a flood. */
+		if ((in_gate || eligible) && c->arm_eval_n < 16) {
+			c->arm_eval_n++;
+			os_info("[arm-eval] pid=%d target=%d stage=%d nr=%llu "
+				"fd=%llu gdport=%d parked=%d pending=%d "
+				"eligible=%d\n", (int)c->pid,
+				uml_nt_console_marker_pid(),
+				uml_nt_console_gate.stage, nr, d->args[0],
+				uml_nt_console_feed_port(), parked,
+				uml_nt_console_marker_is_pending(), eligible);
+		}
+		if (in_gate) {
+			uml_nt_console_note_chain_alive(1);
 
-		/* S479: the gate had no marker branch, so the pump never ran for
-		 * bash — every [feed-arm] belonged to agetty at stage 1. A pending
-		 * marker belongs to ONE pid and must be delivered on that pid's
-		 * poll OR read park, whatever the stage, because bash is not
-		 * armed by any prompt text. Refusals now say why. */
-		if (is_mk && parked) {
-			/* S481: deliver here, guarded inside, and never through a path
-			 * that a stale pid could win. */
-			(void)uml_nt_console_deliver_marker_now((int)c->pid);
-		} else if (!parked && g_arm_gate_n < 64) {
-			g_arm_gate_n++;
-			os_info("[arm-gate] pid=%d nr=%llu stage=%d pending=%d "
-				"accept=0 why=not-parked\n", (int)c->pid, nr,
-				uml_nt_console_gate.stage,
-				uml_nt_console_marker_is_pending());
-		} else if (!is_mk && g_arm_gate_n < 64) {
-			g_arm_gate_n++;
-			os_info("[arm-gate] pid=%d nr=%llu stage=%d pending=%d "
-				"accept=0 why=%s\n", (int)c->pid, nr,
-				uml_nt_console_gate.stage,
-				uml_nt_console_marker_is_pending(),
-				uml_nt_console_marker_is_pending() ?
-				"other-pid" : "not-armed-or-done");
-		} else if (parked && nr != 0) {
-			int st;
+			/* S479: the gate had no marker branch, so the pump never ran
+			 * for bash — every [feed-arm] belonged to agetty at stage 1. A
+			 * pending marker belongs to ONE pid and must be delivered on
+			 * that pid's poll OR read park, whatever the stage, because
+			 * bash is not armed by any prompt text. Refusals say why. */
+			if (is_mk && parked) {
+				/* S481: deliver here, guarded inside, and never
+				 * through a path that a stale pid could win. */
+				(void)uml_nt_console_deliver_marker_now((int)c->pid);
+			} else if (!parked && g_arm_gate_n < 64) {
+				g_arm_gate_n++;
+				os_info("[arm-gate] pid=%d nr=%llu stage=%d "
+					"pending=%d accept=0 why=not-parked\n",
+					(int)c->pid, nr,
+					uml_nt_console_gate.stage,
+					uml_nt_console_marker_is_pending());
+			} else if (!is_mk && g_arm_gate_n < 64) {
+				g_arm_gate_n++;
+				os_info("[arm-gate] pid=%d nr=%llu stage=%d "
+					"pending=%d accept=0 why=%s\n",
+					(int)c->pid, nr,
+					uml_nt_console_gate.stage,
+					uml_nt_console_marker_is_pending(),
+					uml_nt_console_marker_is_pending() ?
+					"other-pid" : "not-armed-or-done");
+			} else if (parked && nr != 0) {
+				int st;
 
-			uml_nt_console_set_owner((int)c->pid);
-			st = uml_nt_console_arm_feed();
+				uml_nt_console_set_owner((int)c->pid);
+				st = uml_nt_console_arm_feed();
 
-			if (c->feed_arm_n < 8) {
-				c->feed_arm_n++;
-				os_info("[feed-arm] pid %d nr=%llu stage=%d line=%u\n",
-					(int)c->pid, nr, st, c->feed_arm_n);
+				if (c->feed_arm_n < 8) {
+					c->feed_arm_n++;
+					os_info("[feed-arm] pid %d nr=%llu "
+						"stage=%d line=%u\n", (int)c->pid,
+						nr, st, c->feed_arm_n);
+				}
 			}
 		}
 	}

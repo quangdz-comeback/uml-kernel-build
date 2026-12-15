@@ -289,6 +289,10 @@ void os_dump_core(void)
 	/* Upstream: dump logs + core file via host tools. NT M1: flush
 	 * the console and terminate the process (dump-to-file at M4). */
 	uml_nt_console_src_log(1);
+	/* S485: the run's last sentence. One line, all ten counters — this is the
+	 * end of every referee run that dies (the 483 shape ends here), so the
+	 * log comes back measurable instead of countable. */
+	uml_nt_con_diag_summary();
 	nt_console_write("\numl-nt: os_dump_core — terminating\n", 37);
 	if (nt != NULL)
 		nt->NtTerminateProcess(UML_NT_CURRENT_PROCESS, 1);

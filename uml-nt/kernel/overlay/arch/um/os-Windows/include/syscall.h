@@ -296,6 +296,24 @@ struct uml_nt_stub_conn {
 	unsigned char rd_before[8];
 	unsigned long long rd_dst;
 	unsigned int rd_before_ok;	/* S435: this conn was a login/chain conn while it ran */
+	/* S485: the READ TRANSACTION. The 484 log proved the old console
+	 * witness was keyed on d->regs.rax, which at a syscall trap is the
+	 * SYSCALL NUMBER (n=262 was newfstatat(1,"",...)), so it never saw a
+	 * read at all. A read is nr == 0; the metadata is saved HERE, at the
+	 * entry, and the completion reports from this copy — never from
+	 * d->args (S458: the block can be unmapped across a blocking read). */
+	unsigned long long rd_txn_seq;	/* S485: monotonic [rd-*] id */
+	unsigned long long rd_txn_buf;	/* S485: destination VA, saved */
+	unsigned long long rd_txn_req;	/* S485: requested count, saved */
+	unsigned long long rd_txn_fd;	/* S485: fd, saved */
+	unsigned int rd_txn_valid;	/* S485: a read is in flight */
+	unsigned int rd_pre_ok;		/* S485: 32B pre-image was readable */
+	unsigned int rd_pre_n;		/* S485: bytes fingerprinted (<=32) */
+	unsigned int rd_pre_hash;	/* S485: pre-image fingerprint */
+	unsigned int rd_in_n;		/* S485: [rd-in] records */
+	unsigned int rd_out_n;		/* S485: [rd-out]/[rd-delta] records */
+	unsigned int rdgate_n;		/* S485: [con-read-gate] records */
+	unsigned int arm_eval_n;	/* S485: [arm-eval] records */
 	/* S439: the three return addresses above rsp for the last few syscalls —
 	 * the ledger's rip is always inside the libc syscall stub, so the only
 	 * thing that names the caller in login.c is the guest stack. */
