@@ -58,6 +58,12 @@ int uml_nt_con_prompt_seen(void);
 /* S503: the host module bases the debug loader saw (empty without uml_nt_dbg). */
 void uml_nt_host_mods_dump(void);
 
+/* S504 (1): every executable VMA, with where it came from (elf text vs a
+ * file-backed data run vs an anonymous exec mapping). */
+/* void *: the tag's identity differs between this header's parse order and
+ * skas/syscall.c's, and the audit only needs the conn's mm. */
+void uml_nt_exec_map_audit(void *conn, const char *why);
+
 /* S501 (A3): the last SIGHUP's sender, recorded by [sig-src] in kernel/signal.c
  * (patch 0022) so [exit-why] can say who ended the shell. */
 extern int uml_nt_hup_from_pid;

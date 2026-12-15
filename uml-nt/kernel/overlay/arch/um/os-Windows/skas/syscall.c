@@ -2254,6 +2254,11 @@ static unsigned long long sys_mmap_file(struct uml_nt_stub_conn *c,
 			"chunk(s))%s\n", addr, len, lprot, addr, off,
 			fsize, nfile,
 			(lprot & SC_PROT_EXEC) ? " EXEC" : "");
+		/* S504 (1): a file mapping that asks for (or, by the port's
+		 * union-privileged view, ends up with) execute — name the
+		 * permissions it produced. */
+		if (uml_nt_conn_is_login(c) || c->chain_login)
+			uml_nt_exec_map_audit((void *)c, "mmap-file");
 		return addr;
 	}
 

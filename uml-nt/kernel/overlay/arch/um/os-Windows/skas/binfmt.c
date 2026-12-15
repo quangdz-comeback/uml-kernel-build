@@ -657,6 +657,9 @@ static int uml_nt_load_binary(struct linux_binprm *bprm)
 			return (int)p;
 		patched += (unsigned long long)p;
 	}
+	/* S504 (1): the permissions this exec actually produced, named. */
+	if (c != NULL && (uml_nt_conn_is_login(c) || c->chain_login))
+		uml_nt_exec_map_audit((void *)c, "exec");
 
 	/* IMGWATCH (M5.6a): fingerprint the pure-RO image runs now —
 	 * post-D20-patch, pre-commit, before any guest instruction of

@@ -148,6 +148,50 @@ static void uml_nt_death_tomb(struct uml_nt_stub_conn *c)
 		(unsigned long long)(d->tsc_death - d->hop_ts));
 }
 
+/* S504 (1): THE EXEC-PERM AUDIT. 503's [data-exec] showed a rip inside ASCII
+ * data whose VMA was executable (prot=0x20, file=1) — an illegal instruction
+ * that is really a W^X hole: a jump into data that "succeeds" because the
+ * mapping allows it. Every executable VMA is now named with where it came
+ * from, so "only the binary's text is executable" stops being an assumption:
+ *
+ *   [exec-map] vma=[start,end) prot=0x.. file=file|anon why=elf-text|elf-data|
+ *              file-map|anon-exec|physmem
+ *
+ * elf-text = the run is in this conn's watched image set (a PT_LOAD the loader
+ * mapped); elf-data/file-map = a file-backed run OUTSIDE that set (a data
+ * section or a plain file mapping — it must not be executable); anon-exec = an
+ * anonymous VMA with exec prot (JIT/trampoline class). */
+void uml_nt_exec_map_audit(void *conn, const char *why)
+{
+	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
+	int i, n = 0;
+
+	if (c == NULL || c->mm == NULL)
+		return;
+	for (i = 0; i < c->mm->nvma && n < 48; i++) {
+		struct uml_nt_vma *v = &c->mm->vma[i];
+		const char *src;
+		int img = 0;
+
+		if (!uml_nt_prot_execable(v->prot))
+			continue;
+		img = uml_nt_imgwatch_is_image(c, v->run_off);
+		if (img)
+			src = "elf-text";
+		else if (v->flags & UML_NT_VMA_FILE)
+			src = "file-map (data in a file-backed run)";
+		else
+			src = "anon-exec (JIT/trampoline)";
+		n++;
+		os_info("[exec-map] vma=[0x%llx,0x%llx) prot=0x%x file=%s run=0x%llx "
+			"why=%s => %s\n", v->start, v->end, v->prot,
+			(v->flags & UML_NT_VMA_FILE) ? "file" : "anon",
+			v->run_off, why ? why : "?", src);
+	}
+	os_info("[exec-map] audit why=%s executable_vmas=%d\n",
+		why ? why : "?", n);
+}
+
 void uml_nt_sample_dump(const struct uml_nt_stub_conn *c);
 void uml_nt_death_exit_check(struct uml_nt_stub_conn *c);
 extern unsigned long long uml_nt_tick_spawn, uml_nt_tick_dbg;
@@ -2556,6 +2600,75 @@ void userspace(struct uml_pt_regs *regs)
 										"parsed string was CALLED" :
 										"rip is in an executable "
 										"region (image or JIT)");
+							}
+							/* S504 (3): WHERE THE OS PUTS ITS DISPATCH STATE.
+							 * 503 found 12 host pointers in the guest stack,
+							 * all below rsp — the shape of the exception
+							 * dispatch window the OS builds there. Name the
+							 * two ranges and the overlap, plus how far each
+							 * leaked pointer sits from rsp, so "outside the
+							 * range the guest will reuse" becomes checkable. */
+							{
+								struct uml_nt_vma *sv =
+									c->mm != NULL ?
+									uml_nt_vma_find(c->mm,
+										c->d->unowned_rsp) :
+									NULL;
+								unsigned long long rsp =
+									c->d->unowned_rsp;
+								unsigned long long dlo =
+									rsp > 0x3000 ?
+									rsp - 0x3000 : 0;
+								unsigned long long shi =
+									sv ? sv->end : 0;
+								unsigned long long slo =
+									sv ? sv->start : 0;
+								int ov = 0;
+
+								if (sv != NULL && dlo < shi &&
+								    rsp > slo)
+									ov = 1;
+								os_info("[stack-overlap] "
+									"dispatch=[0x%llx,0x%llx) "
+									"guest_stack=[0x%llx,0x%llx) "
+									"rsp=0x%llx overlap=%d "
+									"dispatch_below_rsp=0x%llx\n",
+									dlo, rsp, slo, shi, rsp, ov,
+									rsp - dlo);
+								if (sv != NULL && c->mm != NULL) {
+									unsigned long long i5;
+									long long o5 =
+										uml_nt_vma_translate(c->mm,
+											dlo, 1);
+									int shown = 0;
+
+									if (o5 >= 0) {
+										const unsigned long long *q5 =
+											(const unsigned long long *)
+											((char *)uml_boot.physmem_base +
+											 o5);
+
+										for (i5 = 0;
+										     i5 < (rsp - dlo) / 8 &&
+										     shown < 12; i5++) {
+											unsigned long long v5 = q5[i5];
+
+											if (v5 < 0x7ff000000000ull ||
+											    v5 >= 0x800000000000ull)
+												continue;
+											shown++;
+											os_info("[stack-overlap] "
+												" host-ptr at=0x%llx "
+												"rsp-%lld value=0x%llx\n",
+												dlo + i5 * 8,
+												(long long)(rsp - (dlo + i5 * 8)),
+												v5);
+										}
+									}
+									os_info("[stack-overlap] "
+										"host_ptrs_in_dispatch_window=%d\n",
+										shown);
+								}
 							}
 							/* S503 (2): WHO PUT THE HOST POINTER THERE? A value
 							 * in the host image range got into memory the guest
