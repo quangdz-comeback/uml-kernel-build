@@ -117,18 +117,24 @@ jobs:
             git apply "$p" || patch -p1 --fuzz=3 < "$p" || exit 1
           done
 
-      - name: Apply arm64 port series (consolidated, must apply cleanly)
+      - name: Apply arm64 port series (version-tolerant)
         run: |
           cd "$KDIR"
-          git apply --check "$GITHUB_WORKSPACE/patches/arm64-port-7.3.3.patch" || {
-            echo "::error::arm64 port does not apply on $KVER + bundled patches"
-            exit 1
-          }
-          git apply "$GITHUB_WORKSPACE/patches/arm64-port-7.3.3.patch"
-          # Belt and suspenders against a vacuous git apply (repo-relative path
-          # resolution): the harness is the port's own build entry point.
+          rc=0
+          python3 "$GITHUB_WORKSPACE/tools/arm-port/apply.py" --tree . \
+            --series "$GITHUB_WORKSPACE/patches/arm/arm64-port.patch" \
+            --reference "$GITHUB_WORKSPACE/tools/arm-port/reference" \
+            --report "$GITHUB_WORKSPACE/arm-port-drift-arm64.md" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::arm64 port did not land cleanly (rc=$rc; 3=drift, 4=verify) — see the drift report"
+            cat "$GITHUB_WORKSPACE/arm-port-drift-arm64.md" || true
+            exit "$rc"
+          fi
+          # Belt and suspenders against a vacuous apply: the harness is the
+          # port's own build entry point.
           [ -f tools/um-arm64/harness/build-bionic.sh ] \
             || { echo "::error::harness missing after apply — patch was a no-op"; exit 1; }
+          echo "[+] arm64 port applied"
 
       - name: unwind_user.h for UML
         run: |

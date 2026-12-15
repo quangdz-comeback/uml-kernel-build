@@ -1,0 +1,102 @@
+name: ARM port drift watch
+
+# The ARM port series edits ~75 upstream files, so every new stable release is
+# a chance for the port to stop applying. This workflow is the early warning:
+# it runs weekly (and on demand) against the newest stable, applies the series
+# with the tolerant applier, and publishes a drift report naming the exact
+# files that need attention. It is deliberately separate from the build
+# workflows so a new kernel release cannot turn main red overnight.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"      # Mondays, 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      kernel_version:
+        description: "Kernel version to test (empty = newest stable)"
+        required: false
+        default: ""
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, arm32]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq xz-utils patch
+
+      - name: Pick kernel version
+        run: |
+          KVER="${{ inputs.kernel_version }}"
+          if [ -z "$KVER" ]; then
+            KVER=$(curl -s https://www.kernel.org/releases.json | \
+              jq -r '.releases[] | select(.moniker=="stable") | .version' | \
+              sort -V | tail -1)
+          fi
+          echo "KVER=$KVER" >> "$GITHUB_ENV"
+          echo "[+] Testing ${{ matrix.arch }} port on $KVER"
+
+      - name: Download & extract
+        run: |
+          MAJOR=$(echo "$KVER" | cut -d. -f1)
+          curl -fL --retry 3 -o linux.tar.xz \
+            "https://cdn.kernel.org/pub/linux/kernel/v${MAJOR}.x/linux-${KVER}.tar.xz"
+          tar -xJf linux.tar.xz
+          echo "KDIR=$PWD/linux-${KVER}" >> "$GITHUB_ENV"
+
+      - name: Apply the bundled patches first (same order as the builds)
+        run: |
+          cd "$KDIR"
+          shopt -s nullglob
+          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            case "$(basename "$p")" in arm*-port-*) continue;; esac
+            echo "[+] Applying $(basename "$p")"
+            git apply "$p" 2>/dev/null || patch -p1 --fuzz=3 --no-backup-if-mismatch < "$p" || \
+              echo "::warning::$(basename "$p") did not apply"
+          done
+
+      - name: Apply ${{ matrix.arch }} port series (tolerant)
+        id: port
+        run: |
+          cd "$KDIR"
+          rc=0
+          python3 "$GITHUB_WORKSPACE/tools/arm-port/apply.py" --tree . \
+            --series "$GITHUB_WORKSPACE/patches/arm/${{ matrix.arch }}-port.patch" \
+            --reference "$GITHUB_WORKSPACE/tools/arm-port/reference" \
+            --report "$GITHUB_WORKSPACE/drift-${{ matrix.arch }}-$KVER.md" || rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Publish the drift report
+        run: |
+          f="drift-${{ matrix.arch }}-$KVER.md"
+          {
+            echo "### ${{ matrix.arch }} port on linux-$KVER"
+            echo
+            sed -n '1,200p' "$f"
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$f"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm-port-drift-${{ matrix.arch }}-$KVER
+          path: drift-${{ matrix.arch }}-$KVER.md
+          retention-days: 90
+
+      - name: Verdict
+        run: |
+          rc="${{ steps.port.outputs.rc }}"
+          if [ "$rc" = "0" ]; then
+            echo "[+] ${{ matrix.arch }} port applies on $KVER"
+            exit 0
+          fi
+          echo "::error::${{ matrix.arch }} port needs attention on $KVER (rc=$rc) — see the drift report artifact"
+          exit 1
