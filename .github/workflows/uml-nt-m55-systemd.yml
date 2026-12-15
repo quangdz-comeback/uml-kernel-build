@@ -701,6 +701,29 @@ jobs:
       # against /bin/login and ld.so, never the kernel image at 0x60000000.
       # This step makes that mistake impossible: any "KERNEL NATIVE FAULT rip=X"
       # in systemd.log is resolved against the vmlinux this run just built.
+      # S508: a kernel-side fault must name its own symbol. Referee 49650317071
+      # printed "[shape] fault=1 rip=6004506f" and nobody could act on it until
+      # it was resolved by hand against this run's vmlinux (that is how it became
+      # nt_spin_thread). The resolution is mechanical, so it runs here:
+      #   [kfault] rip=0x.. sym=<symbol+off> src=<file>:<line>
+      - name: Symbolize kernel fault rips (S508 [kfault])
+        if: always()
+        shell: msys2 {0}
+        run: |
+          VMLINUX=build/vmlinux
+          [ -f "$VMLINUX" ] || { echo "no vmlinux for symbolization"; exit 0; }
+          F=$(find . -name systemd.log -type f -printf '%p %s\\n' 2>/dev/null | sort -k2 -n | tail -1 | cut -d' ' -f1)
+          [ -n "$F" ] || { echo "no log to symbolize"; exit 0; }
+          rips=$(grep -oE "fault=1[^\"]*rip=[0-9a-f]+|\[host-call\] rip=0x[0-9a-f]+" "$F" \
+                 | grep -oE "[0-9a-f]{6,}$" | sort -u | head -8)
+          [ -n "$rips" ] || { echo "[kfault] no kernel-fault rip in this log"; exit 0; }
+          for r in $rips; do
+            sym=$(nm -n "$VMLINUX" | awk -v a="00000000$r" '$1<=a {s=$3; b=$1} END {print s"+0x"a-b}' 2>/dev/null)
+            [ -n "$sym" ] || sym="?"
+            src=$(addr2line -f -e "$VMLINUX" "0x$r" 2>/dev/null | paste -sd' ' -)
+            echo "[kfault] rip=0x$r sym=$sym src=$src" | tee -a "$F"
+          done
+
       - name: Shape of this run (one line, comparable across referees)
         if: always()
         shell: msys2 {0}

@@ -5130,11 +5130,45 @@ static void uml_nt_spin_scan(void)
 			((struct mm_id *)&p->mm->context.id)->nt_conn;
 		if (o == NULL)
 			continue;
+		/* S508: KERNEL FAULT 0x6004506f. Referee 49650317071 (69.108
+		 * lines, dhyg=0 — the good baseline) faulted inside
+		 * nt_spin_thread at `mov 0x3580(%rax,%r9,8),%r10` — an array
+		 * read through `o`, a conn taken from a task's mm. A conn that
+		 * was destroyed and kvfree()d leaves such a pointer behind for
+		 * as long as the mm (or a task's stale mm) is still walked, and
+		 * the sampler then reads freed memory. Membership in the conn
+		 * registry is decided by POINTER COMPARISON ONLY, so asking is
+		 * safe even for the stale value; the scan skips it and says so
+		 * once per 64. */
+		if (!uml_nt_conn_registered(o)) {
+			static unsigned long stale_n;
+
+			if (stale_n++ < 4 || (stale_n & 63) == 0)
+				os_info("[spin-guard] stale conn ptr %px from "
+					"mm of pid %d — skipped (n=%lu)\n",
+					(void *)o, p->pid, stale_n);
+			continue;
+		}
 		spin_scanned++;
 		/* S62: `pid == 0` is not "no conn" — a task-backed conn may leave the
 		 * stub pid unset. What matters is that it has a thread to suspend. */
 		if (o->thread == NULL)
 			continue;
+		/* S508 (second site): the sampler also reads the conn's stub_data
+		 * view (d->stub_sp_base/lim at +0xf0/+0xf8). Referee 49653419722
+		 * faulted there at `mov 0xf0(%rax),%rcx` — the conn was live but
+		 * its VIEW was gone (a POC/probe conn, or a view released before
+		 * the conn). uml_nt_stub_view_ok() is the port's existing answer to
+		 * "may this block be read", so ask it before touching d. */
+		if (!uml_nt_stub_view_ok(o->d)) {
+			static unsigned long vstale_n;
+
+			if (vstale_n++ < 4 || (vstale_n & 63) == 0)
+				os_info("[spin-guard] conn %lu: stub view not live "
+					"— skipped (n=%lu)\n",
+					(unsigned long)o->pid, vstale_n);
+			continue;
+		}
 		/* S63: neither the path nor the chain latch matched any of the conns
 		 * hanging off the tasks (probe: scanned=12 not_login=61). The sample
 		 * is cheap and the conn is named in the record, so the predicate goes
@@ -5859,6 +5893,21 @@ struct uml_nt_stub_conn *uml_nt_conn_by_pid(unsigned long pid)
 		if (conn_reg[i] != NULL && conn_reg[i]->pid == pid)
 			return conn_reg[i];
 	return NULL;
+}
+
+/* S508: is this pointer a LIVE conn? Pointer comparison only — the caller may
+ * hold a stale pointer (an mm whose conn was destroyed and freed), and reading
+ * a field of it is the fault this test exists to prevent. */
+int uml_nt_conn_registered(const struct uml_nt_stub_conn *c)
+{
+	int i;
+
+	if (c == NULL)
+		return 0;
+	for (i = 0; i < conn_reg_n; i++)
+		if (conn_reg[i] == c)
+			return 1;
+	return 0;
 }
 
 void uml_nt_conn_unregister(struct uml_nt_stub_conn *c)
@@ -15061,6 +15110,39 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 
 		nt->QueryPerformanceCounter(&q);
 		uml_nt_tick_round = (unsigned long long)q.QuadPart;
+	}
+	/* S508 (2): WHO PUBLISHES A HOST POINTER. 507 proved the values in the
+	 * dispatch window are load-bearing, so the fix is to find the writer, not
+	 * to wipe. Every structure the port hands the guest is checked at the
+	 * moment it is published, and a host-range value is named with its site:
+	 *
+	 *   [host-ptr-write] round= site= at= value=
+	 */
+	if (c->task_backed) {
+		static int hpw_n;
+		struct { const char *name; unsigned long long v; } pub[10];
+		int np = 0, hpw_i;
+
+		pub[np].name = "d->regs.rip"; pub[np++].v = c->d->regs.rip;
+		pub[np].name = "d->regs.rsp"; pub[np++].v = c->d->regs.rsp;
+		pub[np].name = "d->regs.rax"; pub[np++].v = c->d->regs.rax;
+		pub[np].name = "d->resume_rip"; pub[np++].v = c->d->resume_rip;
+		pub[np].name = "d->tramp_va"; pub[np++].v = c->d->tramp_va;
+		pub[np].name = "c->exp_resume_rip";
+		pub[np++].v = c->exp_resume_rip;
+		pub[np].name = "c->res_trap_rip"; pub[np++].v = c->res_trap_rip;
+		pub[np].name = "c->mc_want"; pub[np++].v = c->mc_want;
+		for (hpw_i = 0; hpw_i < np && hpw_n < 16; hpw_i++) {
+			if (pub[hpw_i].v < 0x7ff000000000ull ||
+			    pub[hpw_i].v >= 0x800000000000ull)
+				continue;
+			hpw_n++;
+			os_info("[host-ptr-write] round=%llu site=%s at=field "
+				"value=0x%llx pid=%lu\n",
+				(unsigned long long)c->d->req_seq,
+				pub[hpw_i].name, pub[hpw_i].v,
+				(unsigned long)c->pid);
+		}
 	}
 	/* S505 (1): the guest is about to run again — take the OS's dispatch
 	 * state out of the stack window it will reuse. */

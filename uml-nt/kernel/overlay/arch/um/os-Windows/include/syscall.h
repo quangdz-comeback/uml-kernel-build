@@ -122,6 +122,8 @@ void uml_nt_ans_ring_dump(struct uml_nt_stub_conn *c, const char *why);
 void uml_nt_ans_free_live(unsigned long long lo, unsigned long long hi,
 			  const char *why);
 void uml_nt_conn_unregister(struct uml_nt_stub_conn *c);
+/* S508: pointer-comparison membership test — safe on a stale pointer. */
+int uml_nt_conn_registered(const struct uml_nt_stub_conn *c);
 int uml_nt_conn_reg_count(void);
 struct uml_nt_stub_conn *uml_nt_conn_reg_at(int i);
 
