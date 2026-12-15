@@ -4379,7 +4379,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 	 * block, and by the time it returns d may be unmapped (S458) — the
 	 * completion must never read d->args or regs for these again. */
 	c->rd_txn_valid = 0;
-	if (nr == 0 && (s->args[0] <= 2 || c->chain_login ||
+	if (nr == 0 && c->mm != NULL && (s->args[0] <= 2 || c->chain_login ||
 			uml_nt_conn_is_login(c))) {
 		unsigned long long req = s->args[2];
 		unsigned int pn = req > 32 ? 32u : (unsigned int)req;
@@ -5265,7 +5265,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 
 		c->rd_txn_valid = 0;
 		memset(post, 0, sizeof(post));
-		if (rbuf != 0 && pn != 0) {
+		if (c->mm != NULL && rbuf != 0 && pn != 0) {
 			long off = uml_nt_vma_translate(c->mm, rbuf, pn);
 
 			if (off >= 0 &&
