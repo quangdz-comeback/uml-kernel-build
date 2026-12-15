@@ -2637,6 +2637,7 @@ static unsigned long long sys_fork_real(struct uml_nt_stub_conn *c,
 	uml_nt_fork_arm(c, d->regs.rsp);
 	ret = sys_vfs(nr, a); /* generic fork/clone → copy_process */
 	uml_nt_fork_disarm();
+	uml_nt_fork_note(c, (long long)ret, c->exec_path);	/* S492 (3) */
 	if (REGS_BX(pr->gp) != rbx || REGS_BP(pr->gp) != rbp ||
 	    REGS_R12(pr->gp) != r12 || REGS_R13(pr->gp) != r13 ||
 	    REGS_R14(pr->gp) != r14 || REGS_R15(pr->gp) != r15)
@@ -5119,10 +5120,12 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 			 * conn) while the parent waits. The POC hook
 			 * below only serves the probe conns (no task). */
 			ret = sys_vfs(nr, a);
+			uml_nt_wait4_note(c, a, (long long)ret);	/* S492 */
 			break;
 		}
 		uml_nt_sys_wait4(c, d, a);
 		ret = (long long)d->retval;	/* S485: the helper's answer */
+		uml_nt_wait4_note(c, a, ret);	/* S492 (1)(2) */
 		break;
 	case 218: /* set_tid_address */
 		c->clear_tid_va = a[0];

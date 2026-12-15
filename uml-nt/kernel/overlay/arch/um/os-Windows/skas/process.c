@@ -109,7 +109,7 @@ static void uml_nt_death_tomb(struct uml_nt_stub_conn *c)
 		"last_rsp=0x%llx tick=%llu rsp_in_own_stack=%d "
 		"rsp_delta_from_limit=%lld veh_phase=%llu round_step=%llu "
 		"cmd=%u body_sp_ok=%u body_sp_rsp=0x%llx body_sp_bad=%u "
-		"stack_guarantee=%llu "
+		"stack_guarantee=%llu guarantee_ok=%u "
 		"unowned_n=%llu newest_code=%08llx newest_rip=0x%llx "
 		"newest_rsp=0x%llx\n",
 		(unsigned long)c->pid, base, lim, rsp,
@@ -119,6 +119,7 @@ static void uml_nt_death_tomb(struct uml_nt_stub_conn *c)
 		d->body_sp_ok, (unsigned long long)d->body_sp_rsp,
 		d->body_sp_bad,
 		(unsigned long long)d->stub_stack_guarantee,
+		(unsigned)d->stub_stack_guarantee_ok,
 		(unsigned long long)d->unowned_hist_n,
 		(unsigned long long)(d->unowned_hist[k].code & 0xffffffffu),
 		(unsigned long long)d->unowned_hist[k].rip,

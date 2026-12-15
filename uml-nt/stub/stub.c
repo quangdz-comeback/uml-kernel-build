@@ -439,9 +439,17 @@ static void sample_stub_stack(void)
 					       GetCurrentThreadId());
 
 			if (th != NULL) {
-				if (SetThreadStackGuarantee(&want))
-					d->stub_stack_guarantee = want;
+				/* S492 (5): the API writes the PREVIOUS size into
+				 * the same variable, so "0" could mean success (nothing
+				 * was guaranteed before) or failure. Keep the BOOL and
+				 * the previous value apart. */
+				BOOL ok = SetThreadStackGuarantee(&want);
+
+				d->stub_stack_guarantee = ok ? want : 0;
+				d->stub_stack_guarantee_ok = ok ? 1u : 0u;
 				CloseHandle(th);
+			} else {
+				d->stub_stack_guarantee_ok = 0xFFu; /* open failed */
 			}
 			guarantee_done = 1;
 		}

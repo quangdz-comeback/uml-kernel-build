@@ -32,6 +32,10 @@ on:
         description: 'Refined A/B: remove the vectored handler for the first 4s of a login conn'
         type: boolean
         default: false
+      dump_ms:
+        description: "stub self-dump period in ms (0 = off; the ring keeps 3 files)"
+        type: string
+        default: "2000"
       mem_mb:
         description: "guest RAM in MB (192 default: 120 exhausted during exec, census free=10M)"
         type: string
@@ -513,7 +517,11 @@ jobs:
           # photographs itself every two seconds and keeps the last three.
           # the snapshots found no death to photograph and cost the run
           # thousands of files; off while the gate is what matters.
-          UML_NT_DUMP_MS: "0"
+          # S492 (4): the self-dump the stub writes itself (MiniDumpWriteDump,
+          # ring of 3 files). 491 taught us WER writes nothing for this death —
+          # no unhandled exception ever reaches it — so the dump must be taken
+          # BEFORE whatever kills the process, by the process.
+          UML_NT_DUMP_MS: "${{ inputs.dump_ms || '2000' }}"
           # Shelley 242: census of every thread in the stub process, with
           # start address and CPU time, so a thread that is not ours can be
           # named instead of guessed at.

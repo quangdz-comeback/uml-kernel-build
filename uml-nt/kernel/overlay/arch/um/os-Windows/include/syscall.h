@@ -315,6 +315,7 @@ struct uml_nt_stub_conn {
 	unsigned int rdgate_n;		/* S485: [con-read-gate] records */
 	unsigned int arm_eval_n;	/* S485: [arm-eval] records (first 16) */
 	unsigned int arm_eval_hi_n;	/* S486: [arm-eval] at stage >= 2 (64) */
+	unsigned int wait4_n;		/* S492: [wait4] records (cap 32) */
 	/* S439: the three return addresses above rsp for the last few syscalls —
 	 * the ledger's rip is always inside the libc syscall stub, so the only
 	 * thing that names the caller in login.c is the guest stack. */
@@ -899,6 +900,15 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c);
  *    guest retries the trap; true blocking needs the scheduler M4.2).
  * Both write d->retval/d->err. */
 void uml_nt_sys_fork(struct uml_nt_stub_conn *c, struct uml_nt_stub_data *d);
+
+/* S492: the wait4/fork wall. [wait4] on every nr=61 with a child census,
+ * [proc-tree] when there is no child at all, [fork] inside the window that opens
+ * at the arm point (the child that runs the fed command is born there). */
+void uml_nt_wait4_note(struct uml_nt_stub_conn *c, const unsigned long long *a,
+		       long long ret);
+void uml_nt_fork_note(struct uml_nt_stub_conn *c, long long child,
+		      const char *cmd);
+void uml_nt_fork_watch_open(void);
 void uml_nt_sys_wait4(struct uml_nt_stub_conn *c, struct uml_nt_stub_data *d,
 		      const unsigned long long *a);
 

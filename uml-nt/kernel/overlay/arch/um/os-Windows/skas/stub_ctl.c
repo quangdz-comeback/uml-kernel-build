@@ -11666,6 +11666,9 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 				os_info("[feed-stage] to=4 anchor=arm-gate "
 					"pid=%d pending\n",
 					uml_nt_console_marker_pid());
+				/* S492 (3): watch fork from here — the child that
+				 * runs the fed command is born in this window. */
+				uml_nt_fork_watch_open();
 			}
 			/* S479: the gate had no marker branch, so the pump never ran
 			 * for bash — every [feed-arm] belonged to agetty at stage 1. A
@@ -11943,6 +11946,7 @@ void uml_nt_sys_fork(struct uml_nt_stub_conn *c, struct uml_nt_stub_data *d)
 	d->err = 0;
 	os_info("[stubtest] fork: child pid %lu\n",
 		(unsigned long)k->pid);
+	uml_nt_fork_note(c, (long long)k->pid, c->exec_path);	/* S492 (3) */
 }
 
 /* ---- M4.2: real fork through the scheduler (task-backed conns) ----
@@ -12621,6 +12625,94 @@ int uml_nt_conn_is_login(const struct uml_nt_stub_conn *c)
 	    c->exec_path[i + 4] != 'n')
 		return 0;
 	return i == 0 || c->exec_path[i - 1] == '/';
+}
+
+/* ---- S492: the wait4/fork wall ------------------------------------------ */
+/* 491's tomb tail was eight identical rounds: nr=61 (wait4), ret=-512
+ * (-ERESTARTSYS, an errno that cannot reach user space), guest rip on the ud2
+ * sentinel. That is not a stack story: bash read the marker (rd-in ret=832),
+ * forked a child to run the command, and is waiting for a child that never
+ * finishes. These three witnesses say whether the child exists at all. */
+static unsigned long g_wait4_total;
+static int g_fork_win;		/* rounds of [fork] watching after [feed-arm] */
+
+void uml_nt_fork_watch_open(void)
+{
+	g_fork_win = 16;
+}
+
+static unsigned pid_of(struct uml_nt_stub_conn *c)
+{
+	return (c->task_backed && current != NULL) ? (unsigned)current->pid :
+						    (unsigned)c->pid;
+}
+
+void uml_nt_wait4_note(struct uml_nt_stub_conn *c, const unsigned long long *a,
+		       long long ret)
+{
+	struct task_struct *p;
+	unsigned pid = pid_of(c);
+	int children = 0, zombies = 0;
+	unsigned long long target = a[0];
+
+	g_wait4_total++;
+	/* count the children of THIS pid — a wait4 with none can only answer
+	 * -ECHILD, and a loop of them is the guest retrying a lost child */
+	for_each_process(p) {
+		if (p == current || p->real_parent == NULL)
+			continue;
+		if ((unsigned)p->real_parent->pid != pid)
+			continue;
+		children++;
+		if (p->exit_state == EXIT_ZOMBIE || p->exit_state == EXIT_DEAD)
+			zombies++;
+	}
+	if (c->wait4_n < 32) {
+		c->wait4_n++;
+		os_info("[wait4] pid=%d nr=61 target=%lld status_ptr=0x%llx "
+			"ret=%lld children=%d zombies=%d total=%lu "
+			"task_backed=%d cur_pid=%d\n",
+			(int)c->pid, (long long)target,
+			(unsigned long long)a[1], ret, children, zombies,
+			g_wait4_total, (int)c->task_backed, (int)pid);
+	}
+	if (children != 0)
+		return;
+	/* No child at all: either it was reaped (a legitimate -ECHILD) or the
+	 * fork never produced one — the two are different repairs, so say which.
+	 */
+	{
+		int n = 0;
+
+		os_info("[proc-tree] pid=%d verdict=no_child zombies=%d "
+			"target=%lld ret=%lld\n", (int)pid, zombies,
+			(long long)target, ret);
+		for_each_process(p) {
+			if (p == current || p->real_parent == NULL)
+				continue;
+			if ((unsigned)p->real_parent->pid != pid)
+				continue;
+			if (n < 8) {
+				n++;
+				os_info("[proc-tree]   child pid=%d ppid=%d "
+					"state=%u exit=%d cmd=%s\n",
+					(int)p->pid, (int)p->real_parent->pid,
+					(unsigned)p->__state, (int)p->exit_state,
+					p->comm);
+			}
+		}
+	}
+}
+
+void uml_nt_fork_note(struct uml_nt_stub_conn *c, long long child,
+		      const char *cmd)
+{
+	if (g_fork_win <= 0)
+		return;
+	g_fork_win--;
+	os_info("[fork] parent=%d child=%d cmd=%s win=%d\n",
+		(int)c->pid, (int)child, cmd != NULL ? cmd : "?",
+		16 - g_fork_win);
 }
 
 /* S488 (1)+(2): at the UNOWNED record, the three addresses that decide what the
