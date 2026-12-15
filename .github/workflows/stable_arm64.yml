@@ -63,7 +63,7 @@ jobs:
           clang --version | head -1
           ld.lld --version | head -1
 
-      - name: Pick newest stable (requires >= 7.0 — the arm64 port series is rebased on 7.3.3)
+      - name: Pick newest stable (requires >= 7.0)
         run: |
           KVER=$(curl -s https://www.kernel.org/releases.json | \
             jq -r '.releases[] | select(.moniker=="stable") | .version' | \
@@ -71,7 +71,7 @@ jobs:
           MAJOR=$(echo "$KVER" | cut -d. -f1)
           MINOR=$(echo "$KVER" | cut -d. -f2)
           if [ "$MAJOR" -lt 7 ]; then
-            echo "::error::Newest stable is $KVER; the port series is rebased on 7.3.3. Pin the version manually."
+            echo "::error::Newest stable is $KVER; the port needs >= 7.0. Use the kernel_version input to pin a specific release."
             exit 1
           fi
           echo "KVER=$KVER" >> "$GITHUB_ENV"
@@ -113,14 +113,23 @@ jobs:
             fi
           done
 
-      - name: Apply arm64 port series (consolidated, must apply cleanly)
+      - name: Apply arm64 port series (version-tolerant)
         run: |
           cd linux-${{ env.KVER }}
-          git apply --check ../patches/arm64-port-7.3.3.patch || {
-            echo "::error::arm64 port does not apply on ${{ env.KVER }} + bundled patches"
-            exit 1
-          }
-          git apply ../patches/arm64-port-7.3.3.patch
+          rc=0
+          python3 ../tools/arm-port/apply.py --tree . \
+            --series ../patches/arm/arm64-port.patch \
+            --reference ../tools/arm-port/reference \
+            --report ../arm-port-drift-arm64.md || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::arm64 port did not land cleanly (rc=$rc; 3=drift, 4=verify) — see arm-port-drift-arm64.md"
+            cat ../arm-port-drift-arm64.md || true
+            exit "$rc"
+          fi
+          # Belt and braces: the applier verifies added lines, but the
+          # harness is the port's own build entry point.
+          [ -f tools/um-arm64/harness/build-bionic.sh ] \
+            || { echo "::error::harness missing after apply — patch was a no-op"; exit 1; }
           echo "[+] arm64 port applied"
 
       - name: Patch UML (unwind_user.h)

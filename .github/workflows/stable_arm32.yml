@@ -100,7 +100,7 @@ jobs:
           MAJOR=$(echo "$KVER" | cut -d. -f1)
           MINOR=$(echo "$KVER" | cut -d. -f2)
           if [ "$MAJOR" -lt 7 ]; then
-            echo "::error::Newest stable is $KVER; the port series is rebased on 7.3.3. Pin the version manually."
+            echo "::error::Newest stable is $KVER; the port needs >= 7.0. Use the kernel_version input to pin a specific release."
             exit 1
           fi
           echo "KVER=$KVER" >> "$GITHUB_ENV"
@@ -142,14 +142,19 @@ jobs:
             fi
           done
 
-      - name: Apply arm32 port series (consolidated, must apply cleanly)
+      - name: Apply arm32 port series (version-tolerant)
         run: |
           cd linux-${{ env.KVER }}
-          git apply --check ../patches/arm32-port-7.3.3.patch || {
-            echo "::error::arm32 port does not apply on ${{ env.KVER }} + bundled patches"
-            exit 1
-          }
-          git apply ../patches/arm32-port-7.3.3.patch
+          rc=0
+          python3 ../tools/arm-port/apply.py --tree . \
+            --series ../patches/arm/arm32-port.patch \
+            --reference ../tools/arm-port/reference \
+            --report ../arm-port-drift-arm32.md || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::arm32 port did not land cleanly (rc=$rc; 3=drift, 4=verify) — see arm-port-drift-arm32.md"
+            cat ../arm-port-drift-arm32.md || true
+            exit "$rc"
+          fi
           echo "[+] arm32 port applied"
 
       - name: Patch UML (unwind_user.h)
@@ -368,7 +373,7 @@ jobs:
           MAJOR=$(echo "$KVER" | cut -d. -f1)
           MINOR=$(echo "$KVER" | cut -d. -f2)
           if [ "$MAJOR" -lt 7 ]; then
-            echo "::error::Newest stable is $KVER; the port series is rebased on 7.3.3. Pin the version manually."
+            echo "::error::Newest stable is $KVER; the port needs >= 7.0. Use the kernel_version input to pin a specific release."
             exit 1
           fi
           echo "KVER=$KVER" >> "$GITHUB_ENV"
@@ -406,14 +411,19 @@ jobs:
             fi
           done
 
-      - name: Apply arm32 port series (consolidated, must apply cleanly)
+      - name: Apply arm32 port series (version-tolerant)
         run: |
           cd linux-${{ env.KVER }}
-          git apply --check ../patches/arm32-port-7.3.3.patch || {
-            echo "::error::arm32 port does not apply on ${{ env.KVER }} + bundled patches"
-            exit 1
-          }
-          git apply ../patches/arm32-port-7.3.3.patch
+          rc=0
+          python3 ../tools/arm-port/apply.py --tree . \
+            --series ../patches/arm/arm32-port.patch \
+            --reference ../tools/arm-port/reference \
+            --report ../arm-port-drift-arm32.md || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::arm32 port did not land cleanly (rc=$rc; 3=drift, 4=verify) — see arm-port-drift-arm32.md"
+            cat ../arm-port-drift-arm32.md || true
+            exit "$rc"
+          fi
           echo "[+] arm32 port applied"
 
       - name: Patch UML (unwind_user.h)
