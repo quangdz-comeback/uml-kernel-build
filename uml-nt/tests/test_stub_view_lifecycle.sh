@@ -10,9 +10,13 @@ grep -q 'uml_nt_stub_view_add(data_va)' "$K" || { echo "FAIL: views are not regi
 grep -q 'uml_nt_stub_view_del' "$M" || { echo "FAIL: destroy does not unregister"; exit 1; }
 grep -q 'if (!uml_nt_stub_view_ok(d))' "$S" || { echo "FAIL: no guard"; exit 1; }
 # the guard must refuse BEFORE args are read
-n=$(grep -n 'if (!uml_nt_stub_view_ok(d))' "$S" | head -1 | cut -d: -f1)
-a=$(grep -n 'const unsigned long long \*a = d->args;' "$S" | head -1 | cut -d: -f1)
-[ -n "$n" ] && [ -n "$a" ] && [ "$n" -lt "$a" ] || { echo "FAIL: guard follows the deref"; exit 1; }
+# S485: the args snapshot is taken from s (S458), not from d — the old pattern
+# matched nothing, and pipefail turned that into a silent exit before the FAIL.
+n=$(grep -n 'if (!uml_nt_stub_view_ok(d))' "$S" | head -1 | cut -d: -f1 || true)
+a=$(grep -n 'const unsigned long long \*a = s->args;' "$S" | head -1 | cut -d: -f1 || true)
+if [ -z "$n" ] || [ -z "$a" ] || [ "$n" -ge "$a" ]; then
+	echo "FAIL: guard follows the deref"; exit 1
+fi
 grep -q 'return;.*refuse, do not dereference' "$S" || { echo "FAIL: no refusal"; exit 1; }
 grep -q '\[dangling-stub\]' "$S" || { echo "FAIL: refusal is silent"; exit 1; }
 # S455: a full registry must shout, not silently drop a live view

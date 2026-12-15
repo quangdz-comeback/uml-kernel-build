@@ -53,8 +53,10 @@ printf '%s\n' "$blk" | grep -q 'uml_nt_console_flush_all(aport)' \
 a=$(printf '%s\n' "$blk" | grep -n 'uml_nt_con_diag_flush_in' | cut -d: -f1)
 b=$(printf '%s\n' "$blk" | grep -n 'uml_nt_console_flush_all(aport)' | cut -d: -f1)
 c=$(printf '%s\n' "$blk" | grep -n 'uml_nt_con_diag_flush_out' | cut -d: -f1)
-[ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] \
-	|| { echo "FAIL: flush_in / flush / flush_out are not in order"; exit 1; }
+if [ -z "$a" ] || [ -z "$b" ] || [ -z "$c" ] ||
+	[ "$a" -ge "$b" ] || [ "$b" -ge "$c" ]; then
+	echo "FAIL: flush_in / flush / flush_out are not in order"; exit 1
+fi
 printf '%s\n' "$blk" | grep -q 'uml_nt_con_diag_arm_commit' \
 	|| { echo "FAIL: the arm itself is not counted"; exit 1; }
 
@@ -71,8 +73,9 @@ grep -q 'int in_gate = uml_nt_conn_is_login(c) || c->chain_login;' "$K" \
 	|| { echo "FAIL: the outermost condition is not named (second opinion risk)"; exit 1; }
 e=$(grep -n '\[arm-eval\] pid=%d' "$K" | head -1 | cut -d: -f1)
 g=$(grep -n 'if (in_gate) {' "$K" | head -1 | cut -d: -f1)
-[ -n "$e" ] && [ -n "$g" ] && [ "$e" -lt "$g" ] \
-	|| { echo "FAIL: [arm-eval] is not printed before the gate"; exit 1; }
+if [ -z "$e" ] || [ -z "$g" ] || [ "$e" -ge "$g" ]; then
+	echo "FAIL: [arm-eval] is not printed before the gate"; exit 1
+fi
 grep -q 'uml_nt_con_diag_arm_eval(eligible)' "$K" \
 	|| { echo "FAIL: the eval is not counted"; exit 1; }
 
@@ -98,10 +101,12 @@ i=$(grep -n '\[rd-in\] seq=%llu' "$S" | head -1 | cut -d: -f1)
 sw=$(grep -n 'switch (nr) {' "$S" | head -1 | cut -d: -f1)
 o=$(grep -n '\[rd-out\] seq=%llu' "$S" | head -1 | cut -d: -f1)
 rv=$(grep -n 's->retval = ret;' "$S" | head -1 | cut -d: -f1)
-[ -n "$i" ] && [ -n "$sw" ] && [ "$i" -lt "$sw" ] \
-	|| { echo "FAIL: [rd-in] is not at ENTRY (after the dispatch)"; exit 1; }
-[ -n "$o" ] && [ -n "$rv" ] && [ "$o" -gt "$rv" ] \
-	|| { echo "FAIL: [rd-out] is not at COMPLETION"; exit 1; }
+if [ -z "$i" ] || [ -z "$sw" ] || [ "$i" -ge "$sw" ]; then
+	echo "FAIL: [rd-in] is not at ENTRY (after the dispatch)"; exit 1
+fi
+if [ -z "$o" ] || [ -z "$rv" ] || [ "$o" -le "$rv" ]; then
+	echo "FAIL: [rd-out] is not at COMPLETION"; exit 1
+fi
 # the completion block must use the saved copy, not d->args / a[]
 done_blk=$(awk '/S485: the read COMPLETES here/,/Shelley 301/' "$S")
 if printf '%s\n' "$done_blk" | grep -v '^[[:space:]]*\*' | \

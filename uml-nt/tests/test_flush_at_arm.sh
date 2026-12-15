@@ -26,7 +26,9 @@ printf '%s\n' "$blk" | grep -q '\[arm-flush\] EXIT' \
 # the call must sit at the arm point, before marker_pending
 n=$(grep -n 'uml_nt_console_flush_all(aport)' "$K" | head -1 | cut -d: -f1)
 m=$(grep -n 'uml_nt_console_marker_pending((int)c->pid)' "$K" | head -1 | cut -d: -f1)
-[ -n "$n" ] && [ -n "$m" ] && [ "$n" -lt "$m" ] || { echo "FAIL: flush is not before the arm"; exit 1; }
+if [ -z "$n" ] || [ -z "$m" ] || [ "$n" -ge "$m" ]; then
+	echo "FAIL: flush is not before the arm"; exit 1
+fi
 # the misleading label is gone
 if grep -q '"marker-done"' "$K"; then echo "FAIL: misleading marker-done label"; exit 1; fi
 grep -q 'not-armed-or-done' "$K" || { echo "FAIL: label not corrected"; exit 1; }
