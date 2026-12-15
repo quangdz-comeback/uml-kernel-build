@@ -106,8 +106,9 @@ printf '%s\n' "$BODY" | grep -q 'uml_nt_sig_work_flags() != 0' \
 # ... and it comes BEFORE the trap is served
 PRE=$(printf '%s\n' "$BODY" | grep -n 'uml_nt_signal_check_pre(c)' | head -1 | cut -d: -f1)
 SRV=$(printf '%s\n' "$BODY" | grep -n 'rc = serve_conn(c)' | head -1 | cut -d: -f1)
-[ -n "$PRE" ] && [ -n "$SRV" ] && [ "$PRE" -lt "$SRV" ] \
-	|| { echo "FAIL: the work point does not precede the service ($PRE/$SRV)"; exit 1; }
+if [ -z "$PRE" ] || [ -z "$SRV" ] || [ "$PRE" -ge "$SRV" ]; then
+	echo "FAIL: the work point does not precede the service ($PRE/$SRV)"; exit 1
+fi
 # a delivered signal means the trap is NOT served this round
 printf '%s\n' "$BODY" | grep -q 'work_pre' \
 	|| { echo "FAIL: no delivery flag skipping the service"; exit 1; }
@@ -122,10 +123,9 @@ grep -q 'conn_pull_regs(regs, d, d->cmd);' "$TMP/pre.c" \
 # the pre-service wrapper is the unserved form, and it must not advance rip
 awk '/^int uml_nt_signal_check_pre\(/,/^}/' "$P" | grep -q 'signal_check_common(c, 0)' \
 	|| { echo "FAIL: the pre-service point is not the unserved form"; exit 1; }
-if sed -n '/if (!served) {/,/} else if/p' "$TMP/pre.c" > "$TMP/unserved.c" &&
-   ! [ -s "$TMP/unserved.c" ]; then
-	echo "FAIL: no unserved branch in the delivery point"; exit 1
-fi
+sed -n '/if (!served) {/,/} else if/p' "$TMP/pre.c" > "$TMP/unserved.c"
+[ -s "$TMP/unserved.c" ] \
+	|| { echo "FAIL: no unserved branch in the delivery point"; exit 1; }
 grep -q 'REGS_AX(regs->gp) = d->regs.rax;' "$TMP/unserved.c" \
 	|| { echo "FAIL: the unserved branch does not keep the syscall number in ax"; exit 1; }
 if grep -q 'uml_nt_sync_trap_regs' "$TMP/unserved.c"; then
