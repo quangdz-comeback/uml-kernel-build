@@ -15111,6 +15111,10 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 		nt->QueryPerformanceCounter(&q);
 		uml_nt_tick_round = (unsigned long long)q.QuadPart;
 	}
+	/* S510 (1): remember the rip we are about to release the stub at — the
+	 * answer's own word. A death that sits ON this value was not the guest's
+	 * jump: we put it there. */
+	c->last_resume_rip = c->d->regs.rip;
 	/* S508 (2): WHO PUBLISHES A HOST POINTER. 507 proved the values in the
 	 * dispatch window are load-bearing, so the fix is to find the writer, not
 	 * to wipe. Every structure the port hands the guest is checked at the

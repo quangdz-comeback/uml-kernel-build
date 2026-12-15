@@ -2670,6 +2670,69 @@ void userspace(struct uml_pt_regs *regs)
 										shown);
 								}
 							}
+							/* S510 (1): [resume-rip] — DID WE PUT THE DEATH
+							 * RIP THERE? Before blaming the guest for jumping
+							 * into data, ask whether the address it died on is
+							 * the address WE released it at. equal=1 means the
+							 * answer path is the bug (the src= field names
+							 * which published word carried it); equal=0 means
+							 * the guest went there by itself, and only then is
+							 * a permission change the right repair. */
+							{
+								unsigned long long dr =
+									c->d->unowned_seq ?
+									c->d->unowned_rip :
+									c->d->regs.rip;
+								const char *rsrc = "none";
+								int eq;
+
+								eq = (dr == c->last_resume_rip);
+								if (eq)
+									rsrc = "regs";
+								else if (dr == c->mc_want)
+									rsrc = "mc_want";
+								else if (dr == c->exp_resume_rip)
+									rsrc = "resume_rip";
+								else if (dr == c->res_trap_rip)
+									rsrc = "trap";
+								os_info("[resume-rip] last=0x%llx "
+									"death=0x%llx equal=%d src=%s "
+									"cmd=%u\n",
+									c->last_resume_rip, dr, eq, rsrc,
+									(unsigned)c->d->cmd);
+							}
+							/* S510 (2): and if the guest did it, show the
+							 * SHAPE of the jump: the word at rsp and the 16
+							 * instruction bytes ending at the rip (a ret, a
+							 * call through a register, a jmp through a table
+							 * each look different). */
+							{
+								unsigned long long rr =
+									c->d->unowned_rsp;
+								unsigned long long rav = 0;
+								unsigned long long i16[2] = {0, 0};
+
+								if (c->mm != NULL) {
+									long long o1 = uml_nt_vma_translate(
+										c->mm, rr, 8);
+									long long o2 = uml_nt_vma_translate(
+										c->mm,
+										c->d->unowned_rip - 16, 16);
+
+									if (o1 >= 0)
+										__builtin_memcpy(&rav,
+										       (char *)uml_boot.physmem_base +
+										       o1, 8);
+									if (o2 >= 0)
+										__builtin_memcpy(i16,
+										       (char *)uml_boot.physmem_base +
+										       o2, 16);
+								}
+								os_info("[branch-src] ra_at=0x%llx "
+									"ra_value=0x%llx insn16=%016llx%016llx "
+									"rip=0x%llx++\n", rr, rav, i16[0],
+									i16[1], c->d->unowned_rip);
+							}
 							/* S509 (1): [bad-ra] — WHICH VALUE IS BEING
 							 * USED AS A RETURN ADDRESS. The death record has
 							 * said "rip outside every VMA" since 502; the

@@ -721,6 +721,9 @@ struct uml_nt_stub_conn {
 	 * diverge], stub_ctl.c). Covers syscall rounds too — the old
 	 * check only watched faults. */
 	unsigned long long exp_resume_rip;
+	/* S510: the rip THIS conn was last released at (the answer's own word), so
+	 * a death can be asked whether it equals what we resumed with. */
+	unsigned long long last_resume_rip;
 	int exp_resume_valid;
 	/* M5.6a login-depth follow-up (Shelley 149 [resume-regs]) — see
 	 * struct uml_nt_rres_rec. res_trap_* hold the LAST real trap's
