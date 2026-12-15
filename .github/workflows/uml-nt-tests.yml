@@ -138,6 +138,9 @@ jobs:
           bash uml-nt/tests/test_bad_ra.sh
           # S510: was the death rip the rip WE released at? and the jump's shape.
           bash uml-nt/tests/test_resume_rip.sh
+          # S511: the round whose release target first lands in file-backed data,
+          # with the syscall and args of the round before it.
+          bash uml-nt/tests/test_bad_trap.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -251,6 +254,7 @@ jobs:
             uml-nt/tests/test_kfault_and_sites.sh \
             uml-nt/tests/test_bad_ra.sh \
             uml-nt/tests/test_resume_rip.sh \
+            uml-nt/tests/test_bad_trap.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

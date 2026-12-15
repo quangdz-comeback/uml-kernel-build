@@ -14379,6 +14379,34 @@ void uml_nt_death_map_dump(void)
 			"allowed\n");
 }
 
+/* S511: which region does this rip live in? Same vocabulary as [exec-map] and
+ * [death-map], so a release target and a death can be compared directly. */
+const char *uml_nt_vma_class(void *conn, unsigned long long rip)
+{
+	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
+	struct uml_nt_vma *v;
+
+	if (c == NULL || c->mm == NULL)
+		return "no-mm";
+	v = uml_nt_vma_find(c->mm, rip);
+	if (v == NULL)
+		return "outside";
+	if (uml_nt_imgwatch_is_image(c, v->run_off))
+		return "elf-text";
+	if (v->flags & UML_NT_VMA_FILE)
+		return "file-map-data";
+	if (uml_nt_prot_execable(v->prot))
+		return "anon-exec";
+	return "non-exec";
+}
+
+static int g_bad_trap_count;
+
+int uml_nt_bad_trap_count(void)
+{
+	return g_bad_trap_count;
+}
+
 int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 {
 	int rc;
@@ -15115,6 +15143,36 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 	 * answer's own word. A death that sits ON this value was not the guest's
 	 * jump: we put it there. */
 	c->last_resume_rip = c->d->regs.rip;
+	/* S511 (1)+(2): the release target is classified EVERY round, and the
+	 * first time a conn is released INTO file-backed data, the round before
+	 * it is printed with its syscall and arguments — that is the fork in the
+	 * road ("which syscall returned a rip that is data?"), and it happens
+	 * earlier than any death. */
+	{
+		unsigned long long cur = c->d->regs.rip;
+		const char *csrc = uml_nt_vma_class((void *)c, cur);
+		int is_data = (csrc[0] == 'f');	/* file-map-data */
+
+		if (is_data && c->bad_trap_n < 8) {
+			c->bad_trap_n++;
+			g_bad_trap_count++;
+			os_info("[bad-trap] seq=%llu pid=%d prev_trap=0x%llx "
+				"prev_src=%s prev_nr=%llu prev_args=[0x%llx,0x%llx,"
+				"0x%llx] cur=0x%llx cur_src=%s\n",
+				(unsigned long long)c->d->req_seq, (int)c->pid,
+				c->prev_resume_rip,
+				c->prev_src ? c->prev_src : "none",
+				c->prev_nr, c->prev_args[0], c->prev_args[1],
+				c->prev_args[2], cur, csrc);
+		}
+		c->last_src = csrc;
+		c->prev_resume_rip = cur;
+		c->prev_src = csrc;
+		c->prev_nr = c->last_nr;
+		c->prev_args[0] = c->d->args[0];
+		c->prev_args[1] = c->d->args[1];
+		c->prev_args[2] = c->d->args[2];
+	}
 	/* S508 (2): WHO PUBLISHES A HOST POINTER. 507 proved the values in the
 	 * dispatch window are load-bearing, so the fix is to find the writer, not
 	 * to wipe. Every structure the port hands the guest is checked at the

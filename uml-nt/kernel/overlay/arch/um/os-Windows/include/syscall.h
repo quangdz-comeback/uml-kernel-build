@@ -724,6 +724,14 @@ struct uml_nt_stub_conn {
 	/* S510: the rip THIS conn was last released at (the answer's own word), so
 	 * a death can be asked whether it equals what we resumed with. */
 	unsigned long long last_resume_rip;
+	/* S511: the round BEFORE the one whose resume target first lands in
+	 * file-backed data — the fork in the road, with its syscall and args. */
+	unsigned long long prev_resume_rip;
+	const char *prev_src;
+	unsigned long long prev_nr;
+	unsigned long long prev_args[3];
+	const char *last_src;
+	unsigned bad_trap_n;
 	int exp_resume_valid;
 	/* M5.6a login-depth follow-up (Shelley 149 [resume-regs]) — see
 	 * struct uml_nt_rres_rec. res_trap_* hold the LAST real trap's

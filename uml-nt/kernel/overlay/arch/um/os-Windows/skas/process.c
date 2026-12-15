@@ -2696,10 +2696,14 @@ void userspace(struct uml_pt_regs *regs)
 								else if (dr == c->res_trap_rip)
 									rsrc = "trap";
 								os_info("[resume-rip] last=0x%llx "
-									"death=0x%llx equal=%d src=%s "
-									"cmd=%u\n",
-									c->last_resume_rip, dr, eq, rsrc,
-									(unsigned)c->d->cmd);
+									"last_src=%s death=0x%llx "
+									"equal=%d src=%s cmd=%u "
+									"bad_trap=%d\n",
+									c->last_resume_rip,
+									c->last_src ? c->last_src : "none",
+									dr, eq, rsrc,
+									(unsigned)c->d->cmd,
+									uml_nt_bad_trap_count());
 							}
 							/* S510 (2): and if the guest did it, show the
 							 * SHAPE of the jump: the word at rsp and the 16

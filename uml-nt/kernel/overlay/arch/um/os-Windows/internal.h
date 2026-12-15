@@ -74,6 +74,11 @@ void uml_nt_dispatch_hygiene_summary(void);
 void uml_nt_death_note_conn(void *conn);
 void uml_nt_death_map_dump(void);
 
+/* S511: classify a rip by region ([exec-map] vocabulary) and count the rounds
+ * released into file-backed data. */
+const char *uml_nt_vma_class(void *conn, unsigned long long rip);
+int uml_nt_bad_trap_count(void);
+
 /* S507: boot flags for the two witnesses added in 505/506, so the regression
  * can be bisected without rebuilding: uml_nt_dhyg=0|1|2 (off | host-pointers
  * only | whole window) and uml_nt_deathmap=0|1. Uppercase env-style spellings
