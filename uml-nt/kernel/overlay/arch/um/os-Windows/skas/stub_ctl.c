@@ -12459,6 +12459,11 @@ static int path_is_login_chain(const char *p)
 	return 0;
 }
 
+const char *uml_nt_exec_path_get(void)
+{
+	return g_exec_path;
+}
+
 void uml_nt_exec_path_set(const char *path)
 {
 	int i = 0;

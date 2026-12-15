@@ -48,6 +48,18 @@ void uml_nt_console_note_exec_fds(int pid);
 int uml_nt_console_park_enter(int pid, int fd, int req);
 void uml_nt_console_park_leave(int pid, int port, long long ret);
 int uml_nt_console_parked_on(int port, unsigned long long itty);
+
+/* S501 (A): the shell-variant lever, the exec path, and whether a prompt ever
+ * reached the console — the three numbers that make "no marker" decidable. */
+int uml_nt_ab_get(void);
+const char *uml_nt_exec_path_get(void);
+int uml_nt_con_prompt_seen(void);
+
+/* S501 (A3): the last SIGHUP's sender, recorded by [sig-src] in kernel/signal.c
+ * (patch 0022) so [exit-why] can say who ended the shell. */
+extern int uml_nt_hup_from_pid;
+extern int uml_nt_hup_to_pid;
+extern char uml_nt_hup_from_comm[16];
 void uml_nt_console_deliver_marker(int pid);
 void *uml_nt_console_port_itty(int port);
 int uml_nt_console_flush_port(int dport);

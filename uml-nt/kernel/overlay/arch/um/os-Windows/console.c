@@ -302,6 +302,35 @@ static void nt_con_tty_close(struct tty_struct *tty, struct file *filp)
  * that arms nothing is the fact we are looking for. The tail record is budgeted
  * per CONSOLE (rule #23), not globally: the previous run's eight slots were eaten
  * by systemd's own startup messages and the log said nothing about login. */
+/* S501 (A1/A2): did a PROMPT ever reach the console? The comparison needs it:
+ * "the shell never read fd 0" means one thing if a prompt was printed (it was
+ * interactive and chose not to read) and another if none was (it never got that
+ * far). A bare '#' or '$' at the end of a write is the shell's own prompt. */
+static int g_prompt_seen;
+
+int uml_nt_con_prompt_seen(void)
+{
+	return g_prompt_seen;
+}
+
+static void con_prompt_scan(const u8 *buf, size_t len)
+{
+	size_t i;
+
+	if (g_prompt_seen || buf == NULL)
+		return;
+	for (i = 0; i < len; i++) {
+		if ((buf[i] == '#' || buf[i] == '$') &&
+		    (i + 1 == len || buf[i + 1] == ' ' || buf[i + 1] == 0)) {
+			g_prompt_seen = 1;
+			os_info("[ab] prompt seen on the console (byte '%c' at "
+				"%u/%u)\n", buf[i], (unsigned)i,
+				(unsigned)len);
+			return;
+		}
+	}
+}
+
 static ssize_t nt_con_tty_write(struct tty_struct *tty, const u8 *buf,
 				size_t len)
 {
@@ -323,6 +352,7 @@ static ssize_t nt_con_tty_write(struct tty_struct *tty, const u8 *buf,
 				(const char *)buf + (len > 24 ? len - 24 : 0));
 		}
 	}
+	con_prompt_scan(buf, len);	/* S501: did a prompt reach the console? */
 	nt_console_write(buf, len);
 	return len;
 }

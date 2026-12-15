@@ -1,38 +1,49 @@
 From: uml-nt <uml-nt@example.invalid>
-Subject: [PATCH 0022] um: name the SIGTTIN sender
+Subject: [PATCH 0022] um: name the SIGTTIN and SIGHUP senders
 
 Referee 496: the console driver class no longer generates SIGTTIN (0021), yet the
 bit still arrives in signal->shared_pending, survives every recalc, and every
-blocking syscall restarts on it forever. The sender is somewhere else, and
-guessing has cost two rounds — so it names itself: the sender's pid and comm, the
-target, the pid_type of the queue it landed in, the siginfo code (a user-origin
-send vs a kernel one) and the direct caller (%pS), budgeted to eight lines.
+blocking syscall restarts on it forever. S497 made the sender name itself: pid,
+comm, the pid_type of the queue, the siginfo code and the direct caller.
 
-S497 also gives the delivery path a work point that the view stream cannot
-starve (see skas/stub_ctl.c): the absence of a [sig-exit] line after a
-[sig-src] one means nobody ever ran do_signal on that task — which is a
-different bug from "the wrong sender".
+S501 extends the same witness to SIGHUP — the signal that ends a session leader's
+shell — and keeps the last one for [exit-why], so "the shell was killed" and
+"the shell decided to exit" stop being the same guess. Budgeted to sixteen lines
+in total; the record updates on every HUP regardless of the print budget.
 --- a/kernel/signal.c
 +++ b/kernel/signal.c
-@@ -1087,6 +1087,26 @@
+@@ -1087,6 +1087,39 @@
  	int ret = 0, result;
  
  	lockdep_assert_held(&t->sighand->siglock);
 +#ifdef CONFIG_OS_WINDOWS
-+	/* S497: WHO sends SIGTTIN. Referee 496 had proved the console driver
-+	 * class no longer generates it (patch 0021) while the bit still arrived,
-+	 * so the sender is somewhere else — guessing cost two rounds. Name it:
-+	 * the sender's pid and comm, the target, the pid_type of the queue, the
-+	 * siginfo code (a user-origin send vs a kernel one) and the direct
-+	 * caller. Budgeted to eight: this runs under the siglock. */
-+	if (sig == SIGTTIN) {
++	/* S501: the last HUP's sender, defined in arch/um/os-Windows/util.c. */
++	extern int uml_nt_hup_from_pid;
++	extern int uml_nt_hup_to_pid;
++	extern char uml_nt_hup_from_comm[16];
++
++	/* S497: WHO sends SIGTTIN. S501: and SIGHUP — the signal that ends a
++	 * session leader's shell, whose sender nobody could name. The sender is
++	 * named by pid, comm, the pid_type of the queue it landed in, the siginfo
++	 * code (a user-origin kill vs a kernel one) and the direct caller; the
++	 * last HUP is also kept for [exit-why], so "the shell was killed" and
++	 * "the shell decided" are different lines. Budgeted: under the siglock. */
++	if (sig == SIGTTIN || sig == SIGHUP) {
 +		static int sigsrc_n;
 +
-+		if (sigsrc_n < 8) {
++		if (sig == SIGHUP) {
++			uml_nt_hup_from_pid = current->pid;
++			uml_nt_hup_to_pid = t->pid;
++			__builtin_strncpy(uml_nt_hup_from_comm, current->comm,
++					  sizeof(uml_nt_hup_from_comm) - 1);
++			uml_nt_hup_from_comm[
++				sizeof(uml_nt_hup_from_comm) - 1] = 0;
++		}
++		if (sigsrc_n < 16) {
 +			sigsrc_n++;
-+			pr_info("[sig-src] from=%d(%s) to=%d sig=%d type=%d "
++			pr_info("[sig-src] sig=%d from=%d(%s) to=%d type=%d "
 +				"code=%d via=%pS\n",
-+				current->pid, current->comm, t->pid, sig,
++				sig, current->pid, current->comm, t->pid,
 +				(int)type, (int)info->si_code,
 +				__builtin_return_address(0));
 +		}

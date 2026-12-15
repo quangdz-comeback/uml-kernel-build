@@ -2892,6 +2892,29 @@ static int exec_pending;
 /* S499: [argv] budget — eight execs, every element of each. Shared with
  * skas/binfmt.c (the caller line and the loader line are a comparison). */
 int uml_nt_exec_argv_log;
+
+/* S501 (A): uml_nt_ab=0|1|2 — the shell variant lever (see sys_execve). */
+int uml_nt_ab_get(void)
+{
+	static int ab = -1;
+	int i;
+
+	if (ab >= 0)
+		return ab;
+	ab = 0;
+	for (i = 0; i < uml_boot.argc; i++) {
+		const char *a = uml_boot.argv[i];
+
+		if (a == NULL || __builtin_strncmp(a, "uml_nt_ab=", 10) != 0)
+			continue;
+		ab = (a[10] == '1') ? 1 : (a[10] == '2') ? 2 : 0;
+	}
+	if (ab != 0)
+		os_info("[ab] lever uml_nt_ab=%d — the login chain's shell is "
+			"exec'd as variant %s\n", ab,
+			ab == 1 ? "bash --noprofile --norc" : "/bin/sh -i");
+	return ab;
+}
 static int ioctl_once; /* M5.1c.3 diag: the ioctl-done breadcrumb, once */
 
 int uml_nt_syscall_consume_exec(void)
@@ -3040,6 +3063,43 @@ static unsigned long long sys_execve(struct uml_nt_stub_conn *c,
 					  (int)c->chain_login, "exec");
 	}
 
+	/* S501 (A): THE SHELL VARIANT LEVER. 498/499 could not tell "the shell
+	 * never reaches a console read" apart from "the shell exits on its way
+	 * there": both look like a marker nobody reads. The lever makes the two
+	 * comparable inside one boot, chosen by cmdline:
+	 *   uml_nt_ab=0  off (default; every earlier referee stays comparable)
+	 *   uml_nt_ab=1  the shell runs with --noprofile --norc
+	 *   uml_nt_ab=2  the shell becomes /bin/sh -i
+	 * Only a login-chain shell exec is touched, and it says so. */
+	if (uml_nt_ab_get() != 0 && uml_nt_exec_path_is_shell(path) &&
+	    (uml_nt_conn_is_login(c) || c->chain_login)) {
+		int variant = uml_nt_ab_get();
+
+		os_info("[ab] variant=%d exec=\"%.40s\" argc=%llu orig_argv0=\"%.24s\"\n",
+			variant, path, nav, nav > 0 ? kargv[0] : "");
+		if (variant == 1 && nav + 2 < (unsigned long long)UML_NT_EXEC_MAX_STR) {
+			/* keep argv[0] (the login shell's "-bash"), add the two
+			 * flags that switch Debian's startup files off */
+			__builtin_strncpy(strs[UML_NT_EXEC_MAX_STR - 2],
+					  "--noprofile", UML_NT_EXEC_STRLEN);
+			__builtin_strncpy(strs[UML_NT_EXEC_MAX_STR - 1],
+					  "--norc", UML_NT_EXEC_STRLEN);
+			kargv[nav] = strs[UML_NT_EXEC_MAX_STR - 2];
+			kargv[nav + 1] = strs[UML_NT_EXEC_MAX_STR - 1];
+			kargv[nav + 2] = NULL;
+			nav += 2;
+			os_info("[ab] argv now: a[0]=\"%.24s\" a[1]=--noprofile "
+				"a[2]=--norc argc=%llu\n", kargv[0], nav);
+		} else if (variant == 2) {
+			__builtin_strncpy(path, "/bin/sh",
+					  sizeof(path));
+			kargv[0] = "/bin/sh";
+			kargv[1] = "-i";
+			kargv[2] = NULL;
+			nav = 2;
+			os_info("[ab] exec rewritten to /bin/sh -i (argc=2)\n");
+		}
+	}
 	rc = kernel_execve(path, kargv, kenvp);
 	kvfree(kargv);
 	kvfree(kenvp);
@@ -5633,6 +5693,16 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 					(int)c->pid, rfd, (long long)ret, rreq,
 					stage, tcount);
 			}
+			/* S501 (A1/A2): the FIRST completed console read of the
+			 * chain is the number the A/B compares — "read0" in the
+			 * [ab] line. Budgeted once per conn. */
+			if ((long long)ret > 0 && !c->ab_read_logged) {
+				c->ab_read_logged = 1;
+				os_info("[ab] first-read pid=%d fd=%llu ret=%lld "
+					"variant=%d exec=\"%.32s\"\n", (int)c->pid,
+					rfd, (long long)ret, uml_nt_ab_get(),
+					uml_nt_exec_path_get());
+			}
 			if ((long long)ret == 0 && c->con_eof_n < 8) {
 				c->con_eof_n++;
 				os_info("[con-eof] pid=%d fd=%llu stage=%d "
@@ -6130,13 +6200,27 @@ void uml_nt_sc_dump_final(struct uml_nt_stub_conn *c)
 			how = "munmap_burst";
 		else if (c->sc_ring[last].nr == 0)
 			how = "read_eof";
+		/* S501 (A3): who ended the shell. exit_code is what the guest
+		 * asked for (or what the teardown produced); hup_from is the
+		 * process that sent SIGHUP last, recorded by [sig-src] — so
+		 * "bash was killed" and "bash decided" stop being one line. */
 		os_info("[exit-why] pid %lu how=%s last_nr=%llu last_ret=%lld "
-			"total=%u login=%u chain=%u nvma=%d\n",
+			"total=%u login=%u chain=%u nvma=%d exit_code=0x%lx "
+			"hup_from=%d(%.15s) hup_to=%d\n",
 			(unsigned long)c->pid, how, c->sc_ring[last].nr,
 			(long long)c->sc_ring[last].ret, c->sc_total,
 			(unsigned)uml_nt_conn_is_login(c),
 			(unsigned)c->chain_login,
-			c->mm != NULL ? (int)c->mm->nvma : -1);
+			c->mm != NULL ? (int)c->mm->nvma : -1,
+			(unsigned long)c->exit_code,
+			uml_nt_hup_from_pid, uml_nt_hup_from_comm,
+			uml_nt_hup_to_pid);
+		/* S501 (A1/A2): the comparison line — did THIS chain's shell
+		 * ever complete a console read, and did a prompt ever reach the
+		 * console? Without both numbers "no marker" has two meanings. */
+		os_info("[ab] end variant=%d exec=\"%.32s\" read0=%u prompt=%s\n",
+			uml_nt_ab_get(), uml_nt_exec_path_get(),
+			c->con_read_n, uml_nt_con_prompt_seen() ? "yes" : "no");
 	}
 	/* S439: the caller chain, most recent first-class. */
 	for (i = 0; i < 16 && i < c->ra_ri; i++) {

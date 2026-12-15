@@ -109,6 +109,9 @@ jobs:
           # S500: a console insert must wake the reader parked on THAT tty —
           # the wake key is (port, itty), and the marker follows the waiter.
           bash uml-nt/tests/test_wake_parked_reader.sh
+          # S501: the shell-variant A/B (--noprofile/--norc, /bin/sh -i), the
+          # read0/prompt comparison and the SIGHUP sender.
+          bash uml-nt/tests/test_ab_shell_variant.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -212,6 +215,7 @@ jobs:
             uml-nt/tests/test_con_no_eof.sh \
             uml-nt/tests/test_argv_roundtrip.sh \
             uml-nt/tests/test_wake_parked_reader.sh \
+            uml-nt/tests/test_ab_shell_variant.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

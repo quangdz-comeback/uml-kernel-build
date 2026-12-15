@@ -56,6 +56,10 @@ on:
         description: "append uml_nt_witness=0 (exonerate guest-visible witnesses)"
         type: boolean
         default: false
+      ab:
+        description: "S501 shell variant: 0 off, 1 bash --noprofile --norc, 2 /bin/sh -i"
+        type: string
+        default: "0"
   push:
     branches: ["uml-nt/**"]
     paths: [".github/workflows/uml-nt-m55-systemd.yml"]
@@ -615,6 +619,7 @@ jobs:
             "mem=${{ inputs.mem_mb || '192' }}M" \
             "root=98:0" "rw" \
             "SYSTEMD_LOG_TARGET=console" "SYSTEMD_LOG_LOCATION=1" \
+            "uml_nt_ab=${{ inputs.ab || '0' }}" \
             ${WITNESS_ARG:+$WITNESS_ARG} \
             ${PROBE_ARG:+$PROBE_ARG} \
             ${XSLEV_ARG:+$XSLEV_ARG} \

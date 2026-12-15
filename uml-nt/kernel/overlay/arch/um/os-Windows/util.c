@@ -434,3 +434,10 @@ void uml_nt_physmem_check(const char *what, int fd, long len,
 		os_dump_core();
 	}
 }
+
+/* S501 (A3): the last SIGHUP the kernel sent, as [sig-src] saw it. [exit-why]
+ * prints it, so "the shell was killed" and "the shell decided to exit" are
+ * different lines in the log instead of one suspicion. */
+int uml_nt_hup_from_pid = -1;
+int uml_nt_hup_to_pid = -1;
+char uml_nt_hup_from_comm[16];

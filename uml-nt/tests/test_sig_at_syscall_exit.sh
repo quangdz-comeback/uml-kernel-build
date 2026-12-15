@@ -142,7 +142,8 @@ grep -q '\[tty-jc\]' "$P21" || { echo "FAIL: patch 0021 has no [tty-jc] proof of
 grep -q 'exempt=1' "$P21" || { echo "FAIL: [tty-jc] does not report the live exemption"; exit 1; }
 grep -q 'exempt=0' "$P21" || { echo "FAIL: [tty-jc] cannot report a DEAD exemption"; exit 1; }
 grep -q '\[sig-src\]' "$P22" || { echo "FAIL: patch 0022 does not name the SIGTTIN sender"; exit 1; }
-grep -q 'sigsrc_n < 8' "$P22" || { echo "FAIL: [sig-src] is not budgeted to eight"; exit 1; }
+# S501 widened the witness to SIGHUP and raised the shared budget to sixteen
+grep -q 'sigsrc_n < 16' "$P22" || { echo "FAIL: [sig-src] is not budgeted"; exit 1; }
 
 # ---- 5. no loosening: SIGTTIN stays out of the drop rule -----------------
 W=$(awk '/^static unsigned long long call_vfs\(/,/^}/' "$S")
