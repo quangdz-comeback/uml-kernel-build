@@ -2189,6 +2189,9 @@ static unsigned long g_fmap_miss;
  * bounded static table, keyed by VA, is what "coverage" actually means here. */
 #define UML_NT_FMAP_GLOBAL 256
 static struct uml_nt_fmap g_fmap[UML_NT_FMAP_GLOBAL];
+/* S516: the file each record came from, referenced, so the CONTENT can be read
+ * back at death and compared with what the guest sees. */
+static struct file *g_fmap_file[UML_NT_FMAP_GLOBAL];
 static int g_fmap_n;
 
 static struct uml_nt_fmap *fmap_for(unsigned long long va)
@@ -2224,6 +2227,42 @@ int uml_nt_fmap_class(unsigned long long va, const char **why)
 		}
 	*why = "libc-data";
 	return 1;
+}
+
+/* S516 (1): the CONTENT PROOF. Given a guest VA in a recorded mapping, read the
+ * same 16 bytes from the FILE the mapping came from and hand them back, with the
+ * file offset and the record id. The death rip sits in libc's PF_X text yet the
+ * bytes there spell ASCII — either the guest jumped into a string, or our
+ * file-backed read is serving the wrong offset. This decides which. */
+int uml_nt_fmap_file_read(unsigned long long va, unsigned long long *out16,
+			  unsigned long long *foff, int *fid,
+			  const char **fname)
+{
+	int i;
+
+	for (i = 0; i < g_fmap_n; i++) {
+		struct uml_nt_fmap *m = &g_fmap[i];
+		loff_t pos;
+		unsigned char buf[16];
+
+		if (!m->used || va < m->start || va >= m->end)
+			continue;
+		if (g_fmap_file[i] == NULL)
+			return 0;
+		*foff = m->file_off + (va - m->start);
+		*fid = i;
+		*fname = (g_fmap_file[i]->f_path.dentry != NULL) ?
+			g_fmap_file[i]->f_path.dentry->d_name.name : "?";
+		if (*foff + 16 > (unsigned long long)m->end - m->start +
+		    m->file_off + (m->end - m->start))
+			return 0;
+		pos = (loff_t)*foff;
+		if (kernel_read(g_fmap_file[i], buf, 16, &pos) != 16)
+			return 0;
+		__builtin_memcpy(out16, buf, 16);
+		return 1;
+	}
+	return 0;
 }
 
 int uml_nt_fmap_covered(void *conn, unsigned long long va)
@@ -2313,6 +2352,8 @@ static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
 	for (i = 0; i < UML_NT_FMAP_GLOBAL; i++) {
 		if (!g_fmap[i].used) {
 			m = &g_fmap[i];
+			get_file(f);
+			g_fmap_file[i] = f;
 			break;
 		}
 	}

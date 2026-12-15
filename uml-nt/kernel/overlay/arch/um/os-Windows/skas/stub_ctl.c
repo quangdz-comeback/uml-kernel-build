@@ -14342,7 +14342,17 @@ void uml_nt_death_map_dump(void)
 
 	if (!uml_nt_deathmap_on())
 		return;
-	if (c == NULL || c->d == NULL || c->mm == NULL) {
+	/* S516b: the conn remembered for the funnel can be a FREED one — the same
+	 * stale-pointer class 508 fixed in the spin sampler, now in my own code
+	 * (referee 49677898885 faulted at uml_nt_death_map_dump+0x51 reading
+	 * 0x1870(%rax), a field of a conn that had been kvfree()d). Pointer
+	 * comparison against the registry is safe; a field read is not. */
+	if (c != NULL && !uml_nt_conn_registered(c)) {
+		os_info("[death-map] stale conn pointer %px — no record (the conn "
+			"was torn down before the death was printed)\n", (void *)c);
+		return;
+	}
+	if (c == NULL || c->d == NULL || c->mm == NULL || !uml_nt_stub_view_ok(c->d)) {
 		os_info("[death-map] no conn for this death (kernel-side fault "
 			"outside a round)\n");
 		return;
@@ -14377,6 +14387,37 @@ void uml_nt_death_map_dump(void)
 		os_info("[death-map] verdict: rip is NOT executable — the guest "
 			"jumped into data that the mapping should never have "
 			"allowed\n");
+	/* S516 (1): and is the memory what the FILE says it is? */
+	uml_nt_file_content_proof((void *)c, rip, "death");
+}
+
+/* S516 (1): [file-content] — the guest's 16 bytes next to the FILE's 16 bytes at
+ * the same offset. MATCH means the memory is what the file says (so a jump there
+ * is a jump into real image content); MISMATCH means our file-backed read is
+ * serving the wrong offset — and then the "wild jump" story is wrong. */
+void uml_nt_file_content_proof(void *conn, unsigned long long va,
+			       const char *tag)
+{
+	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
+	unsigned long long g16[2] = {0, 0}, f16[2] = {0, 0};
+	unsigned long long foff = 0;
+	int fid = -1, got_file = 0;
+	const char *fname = "?";
+
+	if (c != NULL && c->mm != NULL) {
+		long long o = uml_nt_vma_translate(c->mm, va, 16);
+
+		if (o >= 0)
+			__builtin_memcpy(g16, (char *)uml_boot.physmem_base + o,
+					 16);
+	}
+	got_file = uml_nt_fmap_file_read(va, f16, &foff, &fid, &fname);
+	os_info("[file-content] tag=%s file=%s offset=0x%llx vma_off=0x%llx "
+		"file_id=%d file16=%016llx%016llx guest16=%016llx%016llx "
+		"verdict=%s\n", tag == NULL ? "?" : tag, fname, foff,
+		va, fid, f16[0], f16[1], g16[0], g16[1],
+		got_file ? ((f16[0] == g16[0] && f16[1] == g16[1]) ?
+			    "MATCH" : "MISMATCH") : "NO-FILE");
 }
 
 /* S511: which region does this rip live in? Same vocabulary as [exec-map] and
@@ -15202,6 +15243,7 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 		if (is_data && c->bad_trap_n < 8) {
 			c->bad_trap_n++;
 			g_bad_trap_count++;
+			uml_nt_file_content_proof((void *)c, cur, "bad-trap");
 			os_info("[bad-trap] seq=%llu pid=%d prev_trap=0x%llx "
 				"prev_src=%s prev_nr=%llu prev_args=[0x%llx,0x%llx,"
 				"0x%llx] cur=0x%llx cur_src=%s\n",

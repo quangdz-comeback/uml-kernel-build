@@ -42,8 +42,12 @@ grep -q 'void uml_nt_death_map_dump(void)' "$C" \
 for piece in 'why=%s' 'bytes=%016llx%016llx' 'vma=[0x%llx,0x%llx)' 'prot=0x%x'; do
 	grep -qF "$piece" "$C" || { echo "FAIL: [death-map] cannot print $piece"; exit 1; }
 done
-for why in 'elf-text' 'file-map-data' 'anon-exec' 'outside' 'non-exec-region'; do
-	grep -qF "\"$why\"" "$C" || { echo "FAIL: [death-map] cannot classify $why"; exit 1; }
+# S514 unified the classifier: [death-map] now returns uml_nt_vma_class()'s
+# label, so the vocabulary lives in that one function.
+grep -q 'why = uml_nt_vma_class((void \*)c, rip);' "$C" \
+	|| { echo "FAIL: [death-map] does not use the shared classifier"; exit 1; }
+for why in 'elf-text' 'libc-text' 'libc-data' 'file-map-unknown' 'anon-exec' 'outside' 'non-exec'; do
+	grep -qF "\"$why\"" "$C" || { echo "FAIL: classifier cannot say $why"; exit 1; }
 done
 # the classification must reuse the exec-map vocabulary
 grep -q 'uml_nt_imgwatch_is_image(c, v->run_off)' "$C" \
@@ -60,6 +64,13 @@ grep -q 'uml_nt_death_note_conn((void \*)c)' "$C" \
 	|| { echo "FAIL: the round's conn is not recorded for the death funnel"; exit 1; }
 grep -q 'no conn for this death' "$C" \
 	|| { echo "FAIL: a death outside a round is not named as such"; exit 1; }
+# S516b: the remembered conn can be a FREED one — refuse it by pointer compare
+grep -q 'if (c != NULL && !uml_nt_conn_registered(c))' "$C" \
+	|| { echo "FAIL: [death-map] dereferences a stale conn"; exit 1; }
+grep -q 'stale conn pointer %px' "$C" \
+	|| { echo "FAIL: a stale conn is not named at the death"; exit 1; }
+grep -q 'uml_nt_stub_view_ok(c->d)' "$C" \
+	|| { echo "FAIL: [death-map] reads d without checking the view"; exit 1; }
 # a non-executable rip gets an explicit verdict
 grep -q 'verdict: rip is NOT executable' "$C" \
 	|| { echo "FAIL: the non-executable verdict is missing"; exit 1; }

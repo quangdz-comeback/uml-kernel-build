@@ -73,6 +73,9 @@ void uml_nt_dispatch_hygiene(void *conn);
 void uml_nt_dispatch_hygiene_summary(void);
 void uml_nt_death_note_conn(void *conn);
 void uml_nt_death_map_dump(void);
+/* S516: the guest's bytes next to the FILE's bytes at the same offset. */
+void uml_nt_file_content_proof(void *conn, unsigned long long va,
+			       const char *tag);
 
 /* S511: classify a rip by region ([exec-map] vocabulary) and count the rounds
  * released into file-backed data. */
@@ -83,6 +86,9 @@ int uml_nt_bad_trap_count(void);
  * (coverage as a number). */
 int uml_nt_fmap_covered(void *conn, unsigned long long va);
 int uml_nt_fmap_records(void);
+int uml_nt_fmap_file_read(unsigned long long va, unsigned long long *out16,
+			  unsigned long long *foff, int *fid,
+			  const char **fname);
 unsigned long uml_nt_fmap_miss_total(void);
 void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid);
 void uml_nt_fmap_miss_summary(void);
