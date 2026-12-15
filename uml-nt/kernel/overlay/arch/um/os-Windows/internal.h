@@ -64,6 +64,11 @@ void uml_nt_host_mods_dump(void);
  * skas/syscall.c's, and the audit only needs the conn's mm. */
 void uml_nt_exec_map_audit(void *conn, const char *why);
 
+/* S505 (1): zero the OS exception-dispatch window [rsp-0x3000, rsp-0x1000)
+ * before resuming a kernel task, so a host address left there can never become
+ * a guest return address. */
+void uml_nt_dispatch_hygiene(void *conn);
+
 /* S501 (A3): the last SIGHUP's sender, recorded by [sig-src] in kernel/signal.c
  * (patch 0022) so [exit-why] can say who ended the shell. */
 extern int uml_nt_hup_from_pid;

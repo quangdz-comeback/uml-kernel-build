@@ -14130,6 +14130,76 @@ static void uml_nt_d20_guard_answer(struct uml_nt_stub_conn *c)
 		c->d->d20_guarded);
 }
 
+/* S505 (1): DISPATCH HYGIENE. The OS builds its exception dispatch state
+ * (EXCEPTION_RECORD + full CONTEXT + xstate) on the guest stack, below the
+ * trap rsp — 504 measured it: [stack-overlap] dispatch=[rsp-0x3000,rsp)
+ * overlap=1, with host pointers at rsp-10.4..10.9 KB, including the Windows
+ * sentinel 0x7ff6ffffffff. When the guest later reuses that stack, one of
+ * those host addresses becomes a return address and the guest "calls" it
+ * ([data-exec]/[host-call], the 0x7ff9…ae67 class).
+ *
+ * So before every resume of a kernel task, the dispatch window is zeroed:
+ *
+ *      [rsp - 0x3000, rsp - 0x1000)
+ *
+ * The upper bound keeps the 128-byte red zone AND the 4 KiB immediately below
+ * rsp untouched (the guest's own leaf frames may live there, and this port
+ * places a sigframe at rsp-0x2000 only when it is about to resume INTO it, at
+ * which point rsp IS the frame and the window is below it). The lower bound
+ * keeps everything past 0x3000 alone: a deep guest frame is not ours to wipe.
+ *
+ * Counted, not silent: qwords written and host-range pointers removed. */
+void uml_nt_dispatch_hygiene(void *conn)
+{
+	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
+
+	struct uml_nt_stub_data *d;
+	unsigned long long rsp, lo, hi, q, written = 0, host = 0;
+	int port;
+
+	if (c == NULL || c->mm == NULL || c->d == NULL)
+		return;
+	d = c->d;
+	rsp = d->regs.rsp;
+	if (rsp <= 0x3000)
+		return;			/* nothing safely below: leave it alone */
+	lo = rsp - 0x3000;
+	hi = rsp - 0x1000;
+	{
+		static int dh_n;
+		int said = dh_n < 8;
+
+		for (q = lo; q + 8 <= hi; q += 8) {
+			long long off = uml_nt_vma_translate(c->mm, q, 8);
+			unsigned long long v;
+
+			if (off < 0)
+				continue;
+			__builtin_memcpy(&v,
+					 (char *)uml_boot.physmem_base + off, 8);
+			if (v == 0)
+				continue;
+			if (v >= 0x7ff000000000ull && v < 0x800000000000ull)
+				host++;
+			{
+				unsigned long long z = 0;
+
+				__builtin_memcpy((char *)uml_boot.physmem_base +
+						 off, &z, 8);
+			}
+			written++;
+		}
+		if (said && (written != 0 || host != 0)) {
+			dh_n++;
+			port = uml_nt_console_feed_port();
+			os_info("[dhyg] pid=%lu rsp=0x%llx zeroed=%llu qwords "
+				"host_left=%llu at=[0x%llx,0x%llx) port=%d\n",
+				(unsigned long)c->pid, rsp, written, host, lo, hi,
+				port);
+		}
+	}
+}
+
 int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 {
 	int rc;
@@ -14861,6 +14931,10 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 		nt->QueryPerformanceCounter(&q);
 		uml_nt_tick_round = (unsigned long long)q.QuadPart;
 	}
+	/* S505 (1): the guest is about to run again — take the OS's dispatch
+	 * state out of the stack window it will reuse. */
+	if (c->task_backed && c->d->action == UML_STUB_ACTION_NONE)
+		uml_nt_dispatch_hygiene((void *)c);
 	mb();
 	nt->NtSetEvent(c->evt_out, NULL);
 	if (c->d->halt || c->d->action == UML_STUB_ACTION_KILL) {
