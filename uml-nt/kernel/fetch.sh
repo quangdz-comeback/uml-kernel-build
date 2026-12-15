@@ -31,6 +31,13 @@ readonly TARBALL_URLS=(
   "https://www.kernel.org/pub/linux/kernel/v6.x/${TARBALL}"
 )
 readonly SHA256SUMS_URL="https://mirrors.edge.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc"
+# S485: the mirror rotates releases out of its directory (and out of its sums
+# file) as the v6.x line moves on — 6.18.62's tarball is a 404 on the edge mirror
+# while the origin still serves it, and its hash is no longer listed there. The
+# origin's own list is the authority when the mirror has rotated; checking only
+# the mirror made the pin gate red for a reason that had nothing to do with the
+# pin.
+readonly SHA256SUMS_URL_ORIGIN="https://www.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc"
 # Per-file pin template (torvalds raw is 404 for sublevel tags — see header).
 readonly FILE_URL_TEMPLATE="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/{path}?h=v${LINUX_VERSION}"
 
@@ -149,11 +156,20 @@ cmd_check() { # validate pins cheaply — runs on every CI push
   code="$(curl -sL -o /dev/null -w '%{http_code}' --max-time 30 "$(file_url Makefile)" || true)"
   printf 'file    %-4s %s\n' "$code" "$(file_url Makefile)"
   # Re-validate the pin against kernel.org's official sums (catches a bad pin).
-  if ! curl -sL --max-time 60 "$SHA256SUMS_URL" | grep -F "$PIN_SHA256_DEFAULT" >/dev/null; then
-    err "PIN_SHA256 not found in official $SHA256SUMS_URL"
+  # Mirror first, origin second: a released version is listed by at least one,
+  # and the one that still hosts the tarball is the one that still lists it.
+  local found=0 sums
+  for sums in "$SHA256SUMS_URL" "$SHA256SUMS_URL_ORIGIN"; do
+    if curl -sL --max-time 60 "$sums" | grep -F "$PIN_SHA256_DEFAULT" >/dev/null; then
+      printf 'pin     ok    %s (%s)\n' "$PIN_SHA256_DEFAULT" "$sums"
+      found=1
+      break
+    fi
+  done
+  if [[ "$found" -eq 0 ]]; then
+    err "PIN_SHA256 not found in official sums ($SHA256SUMS_URL, $SHA256SUMS_URL_ORIGIN)"
     return 1
   fi
-  printf 'pin     ok    %s\n' "$PIN_SHA256_DEFAULT"
 }
 
 cmd_clean() {

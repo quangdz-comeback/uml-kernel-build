@@ -5046,7 +5046,14 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 			break;
 		}
 		uml_nt_sys_fork(c, d);
-		ret = s->retval;
+		/* S485: the POC helper answers through d->retval. S458 replaced
+		 * this read with s->retval, which is the value the block held at
+		 * ENTRY (the PREVIOUS syscall's answer) — the fork answer has been
+		 * a stale number ever since, and wait4's -EAGAIN became "a pid"
+		 * with an unwritten status, so the M3.7 probe rightly bailed at
+		 * .Lfail34 (guest exit 34) and every gate after it went silent.
+		 * The helper just wrote this in the same non-blocking round. */
+		ret = (long long)d->retval;
 		break;
 	case 56: /* clone */
 		if (a[0] & (SC_CLONE_VM | SC_CLONE_THREAD)) {
@@ -5062,7 +5069,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 			break;
 		}
 		uml_nt_sys_fork(c, d); /* fork semantics (POC) */
-		ret = s->retval;
+		ret = (long long)d->retval;	/* S485: the helper's answer */
 		break;
 	case 57: /* fork */
 		if (c->task_backed) {
@@ -5070,7 +5077,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 			break;
 		}
 		uml_nt_sys_fork(c, d);
-		ret = s->retval;
+		ret = (long long)d->retval;	/* S485: the helper's answer */
 		break;
 	case 59: /* execve — conn switch (see exec_pending above) */
 		ret = sys_execve(c, a);
@@ -5087,7 +5094,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 			break;
 		}
 		uml_nt_sys_wait4(c, d, a);
-		ret = s->retval;
+		ret = (long long)d->retval;	/* S485: the helper's answer */
 		break;
 	case 218: /* set_tid_address */
 		c->clear_tid_va = a[0];

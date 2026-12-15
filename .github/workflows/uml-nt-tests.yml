@@ -64,6 +64,9 @@ jobs:
           # the syscall NUMBER for as long as nobody asked.
           bash uml-nt/tests/test_diag485.sh
           bash uml-nt/tests/test_flush_at_arm.sh
+          # S485: the POC answer channel — S458's snapshot made fork/wait4
+          # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
+          bash uml-nt/tests/test_poc_answer.sh
           bash uml-nt/tests/test_tty_ioctl.sh
           bash uml-nt/tests/test_scring.sh
           # S80 (report 380): the console chain reports through /dev/log, so
@@ -151,6 +154,7 @@ jobs:
             uml-nt/tests/test_resume.sh uml-nt/tests/test_guard.sh \
             uml-nt/tests/test_feedgate.sh uml-nt/tests/test_feed_arm.sh \
             uml-nt/tests/test_diag485.sh uml-nt/tests/test_flush_at_arm.sh \
+            uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
             uml-nt/tests/test_syslog_peek.sh uml-nt/tests/test_flush_ctx.sh \
             uml-nt/launcher/bounded-run.sh uml-nt/tests/test_bounded_run.sh \
