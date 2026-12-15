@@ -2205,13 +2205,45 @@ unsigned long uml_nt_fmap_miss_total(void)
 	return g_fmap_miss;
 }
 
-/* A rip that could not be classified as text/data because no record covers it. */
+/* A rip that could not be classified as text/data because no record covers it.
+ * S514: counted per DOOR as well, and the first three VAs are kept, so a
+ * remaining miss names the path that was never hooked instead of just a total. */
+static unsigned long g_miss_by_door[4];
+static unsigned long long g_miss_va[3];
+static const char *const g_miss_door[4] = { "bad-trap", "death-map",
+					    "resume-rip", "other" };
+
+static int miss_door(const char *where)
+{
+	int i;
+
+	for (i = 0; i < 3; i++)
+		if (__builtin_strcmp(where, g_miss_door[i]) == 0)
+			return i;
+	return 3;
+}
+
 void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid)
 {
+	int d = miss_door(where);
+
+	g_miss_by_door[d]++;
 	g_fmap_miss++;
+	if (g_fmap_miss <= 3)
+		g_miss_va[g_fmap_miss - 1] = va;
 	if (g_fmap_miss <= 8 || (g_fmap_miss & 255) == 0)
 		os_info("[execpt] miss va=0x%llx (no record) where=%s pid=%d "
 			"miss_total=%lu\n", va, where, pid, g_fmap_miss);
+}
+
+/* S514 (3): the distribution, printed at death next to the total. */
+void uml_nt_fmap_miss_summary(void)
+{
+	os_info("[execpt] miss-sum bad-trap=%lu death-map=%lu resume-rip=%lu "
+		"other=%lu miss_total=%lu first_va=[0x%llx,0x%llx,0x%llx]\n",
+		g_miss_by_door[0], g_miss_by_door[1], g_miss_by_door[2],
+		g_miss_by_door[3], g_fmap_miss, g_miss_va[0], g_miss_va[1],
+		g_miss_va[2]);
 }
 
 /* S512: read a file's own PF_X PT_LOADs (bounded) and remember them for the VA

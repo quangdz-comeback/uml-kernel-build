@@ -2698,6 +2698,14 @@ void userspace(struct uml_pt_regs *regs)
 								os_info("[resume-rip] "
 									"fmap_miss_total=%lu\n",
 									uml_nt_fmap_miss_total());
+								if (c->last_resume_rip != 0 &&
+								    c->last_src != NULL &&
+								    c->last_src[0] == 'f')
+									uml_nt_fmap_miss(
+										"resume-rip",
+										c->last_resume_rip,
+										(int)c->pid);
+								uml_nt_fmap_miss_summary();
 								os_info("[resume-rip] last=0x%llx "
 									"last_src=%s death=0x%llx "
 									"equal=%d src=%s cmd=%u "

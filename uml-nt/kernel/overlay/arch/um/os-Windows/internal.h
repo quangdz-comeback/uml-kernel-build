@@ -84,6 +84,7 @@ int uml_nt_bad_trap_count(void);
 int uml_nt_fmap_covered(void *conn, unsigned long long va);
 unsigned long uml_nt_fmap_miss_total(void);
 void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid);
+void uml_nt_fmap_miss_summary(void);
 
 /* S507: boot flags for the two witnesses added in 505/506, so the regression
  * can be bisected without rebuilding: uml_nt_dhyg=0|1|2 (off | host-pointers

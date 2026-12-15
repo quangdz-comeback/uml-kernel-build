@@ -124,4 +124,24 @@ grep -q '\[execpt\] miss va=0x%llx (no record)' "$S" \
 grep -q 'fmap_miss_total=%lu' "$P" \
 	|| { echo "FAIL: the miss total is not printed at death"; exit 1; }
 
+# ---- 6. S514: room for a real process, one classifier, a distribution ----
+grep -q 'define UML_NT_FMAP_MAX 64' "$O/include/syscall.h" \
+	|| { echo "FAIL: the mapping table is still 8 entries"; exit 1; }
+# ... still bounded and static: no allocation on the mapping path
+if awk '/define UML_NT_FMAP_MAX 64/,/};/' "$O/include/syscall.h" | grep -q 'kvmalloc\|kmalloc'; then
+	echo "FAIL: the table allocates on the hot path"; exit 1
+fi
+# ONE classifier: [death-map] must not re-derive its own verdict
+grep -q 'why = uml_nt_vma_class((void \*)c, rip);' "$C" \
+	|| { echo "FAIL: [death-map] still has its own classifier"; exit 1; }
+if grep -q 'why = "file-map-data";' "$C"; then
+	echo "FAIL: [death-map] can still disagree with [resume-rip]"; exit 1
+fi
+# the miss distribution names the door and the first VAs
+for piece in 'miss-sum bad-trap=%lu death-map=%lu resume-rip=%lu' 'first_va=['; do
+	grep -qF "$piece" "$S" || { echo "FAIL: [execpt] miss-sum cannot print $piece"; exit 1; }
+done
+grep -q 'uml_nt_fmap_miss_summary();' "$P" \
+	|| { echo "FAIL: the distribution is not printed at death"; exit 1; }
+
 echo "execpt: a file's PF_X ranges decide text, nothing else claims text, and coverage is counted"

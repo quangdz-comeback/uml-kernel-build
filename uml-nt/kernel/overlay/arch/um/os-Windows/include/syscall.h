@@ -122,7 +122,12 @@ struct uml_nt_lazy_region {
  * (ld.so's own libc maps are eager, not deferred). Keyed by the mapping's VA
  * span, so the classifier can turn a rip into a file offset and ask the file's
  * PT_LOADs. */
-#define UML_NT_FMAP_MAX 8
+/* S514: 8 was too small — a dynamic process maps more than eight file ranges
+ * (libc, ld.so, nss modules, locale), and every exec starts a fresh conn, so
+ * records were simply absent and the classifier fell back to generic. 64 is
+ * still bounded and static: 64 * ~224 B ≈ 14 KiB per conn, no allocation on the
+ * mapping path. */
+#define UML_NT_FMAP_MAX 64
 struct uml_nt_fmap {
 	unsigned long long start, end;	/* guest VA span of the mapping */
 	unsigned long long file_off;	/* file offset of `start` */

@@ -14349,17 +14349,11 @@ void uml_nt_death_map_dump(void)
 	}
 	rip = c->d->unowned_seq ? c->d->unowned_rip : c->d->regs.rip;
 	v = uml_nt_vma_find(c->mm, rip);
-	if (v == NULL) {
-		why = "outside";
-	} else if (uml_nt_imgwatch_is_image(c, v->run_off)) {
-		why = "elf-text";
-	} else if (v->flags & UML_NT_VMA_FILE) {
-		why = "file-map-data";
-	} else if (uml_nt_prot_execable(v->prot)) {
-		why = "anon-exec";
-	} else {
-		why = "non-exec-region";
-	}
+	/* S514: ONE classifier, not two. 513 printed [resume-rip] last_src=libc-text
+	 * and [death-map] why=file-map-data for the same death — two machines, two
+	 * truths (the 482 class). Both now call uml_nt_vma_class(), so a rip has
+	 * exactly one label in the whole log. */
+	why = uml_nt_vma_class((void *)c, rip);
 	{
 		long long o = uml_nt_vma_translate(c->mm, rip, 16);
 
@@ -14370,7 +14364,8 @@ void uml_nt_death_map_dump(void)
 	/* S513 (2): a file-backed death rip with no recorded mapping is a
 	 * coverage miss, and it is counted where it happens. */
 	if (v != NULL && (v->flags & UML_NT_VMA_FILE) &&
-	    !uml_nt_fmap_covered((void *)c, rip))
+	    (why[0] == 'f' || (why[0] == 'l' && why[5] == 'd')) /* file-map-* / libc-data */
+	    && !uml_nt_fmap_covered((void *)c, rip))
 		uml_nt_fmap_miss("death-map", rip, (int)c->pid);
 	os_info("[death-map] pid=%lu cmd=%u rip=0x%llx vma=[0x%llx,0x%llx) "
 		"prot=0x%x file=%d run=0x%llx why=%s bytes=%016llx%016llx\n",
