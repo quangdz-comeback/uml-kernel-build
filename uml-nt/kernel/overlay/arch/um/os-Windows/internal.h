@@ -82,6 +82,7 @@ int uml_nt_bad_trap_count(void);
 /* S513: is a VA covered by a recorded file mapping, and how many rips were not
  * (coverage as a number). */
 int uml_nt_fmap_covered(void *conn, unsigned long long va);
+int uml_nt_fmap_records(void);
 unsigned long uml_nt_fmap_miss_total(void);
 void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid);
 void uml_nt_fmap_miss_summary(void);

@@ -100,8 +100,9 @@ done
 grep -q 'off = r->file_off + (rip - r->start);' "$C" \
 	|| { echo "FAIL: the VA is not converted to a file offset"; exit 1; }
 # and the per-mapping record is consulted FIRST (the eager path)
-grep -q 'off = m->file_off + (rip - m->start);' "$C" \
-	|| { echo "FAIL: the eager-mapping record is not consulted"; exit 1; }
+if ! grep -A12 'if (uml_nt_fmap_covered((void \*)c, rip))' "$C" | grep -q 'uml_nt_fmap_class'; then
+	echo "FAIL: the eager-mapping record is not consulted"; exit 1
+fi
 grep -q 'if (r->nexec < 0)' "$C" \
 	|| { echo "FAIL: an unknown file can still claim text"; exit 1; }
 
@@ -143,5 +144,20 @@ for piece in 'miss-sum bad-trap=%lu death-map=%lu resume-rip=%lu' 'first_va=['; 
 done
 grep -q 'uml_nt_fmap_miss_summary();' "$P" \
 	|| { echo "FAIL: the distribution is not printed at death"; exit 1; }
+
+# ---- 7. S515: a GLOBAL, inherited table; honest print budget -----------
+grep -q 'define UML_NT_FMAP_GLOBAL 256' "$S" \
+	|| { echo "FAIL: the record table is not global (fork loses it)"; exit 1; }
+grep -q 'static struct uml_nt_fmap \*fmap_for(unsigned long long va)' "$S" \
+	|| { echo "FAIL: no global lookup by VA"; exit 1; }
+grep -q 'uml_nt_fmap_covered((void \*)c, rip)' "$C" \
+	|| { echo "FAIL: the classifier does not consult the global table"; exit 1; }
+grep -q 'int uml_nt_fmap_class(unsigned long long va, const char \*\*why)' "$S" \
+	|| { echo "FAIL: no shared text/data decision"; exit 1; }
+# the print budget must be honest: 32 lines, each carrying the REAL record count
+grep -q 'fm_n < 32' "$S" || { echo "FAIL: [execpt] map budget is still 8"; exit 1; }
+grep -qF 'records=%d' "$S" || { echo "FAIL: the lines do not carry the record count"; exit 1; }
+grep -q 'int uml_nt_fmap_records(void)' "$S" \
+	|| { echo "FAIL: there is no way to ask how many records exist"; exit 1; }
 
 echo "execpt: a file's PF_X ranges decide text, nothing else claims text, and coverage is counted"

@@ -14403,22 +14403,18 @@ const char *uml_nt_vma_class(void *conn, unsigned long long rip)
 		 * region.file_off. Unknown file (nexec < 0) cannot claim text. */
 		int i;
 
-		/* S512: eager file maps (ld.so's libc) are recorded per
-		 * mapping, not as lazy regions — check those first. */
-		for (i = 0; i < UML_NT_FMAP_MAX; i++) {
-			struct uml_nt_fmap *m = &c->fmap[i];
-			unsigned long long off;
-			int k;
+		/* S515: the mapping table is global (a forked child inherits the
+		 * VMAs, not the bookkeeping), so ask it before anything else. */
+		if (uml_nt_fmap_covered((void *)c, rip)) {
+			extern int uml_nt_fmap_class(unsigned long long va,
+						     const char **why);
 
-			if (!m->used || rip < m->start || rip >= m->end)
-				continue;
-			if (m->nexec < 0)
-				return "file-map-unknown";
-			off = m->file_off + (rip - m->start);
-			for (k = 0; k < m->nexec && k < 8; k++)
-				if (off >= m->exec[k].off && off < m->exec[k].end)
-					return "libc-text";
-			return "libc-data";
+			{
+				const char *w = NULL;
+
+				if (uml_nt_fmap_class(rip, &w) && w != NULL)
+					return w;
+			}
 		}
 		for (i = 0; i < UML_NT_LAZY_MAX; i++) {
 			struct uml_nt_lazy_region *r = &c->lazy[i];

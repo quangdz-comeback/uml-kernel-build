@@ -2182,17 +2182,60 @@ void uml_nt_lazy_drop(struct uml_nt_stub_conn *c)
  * generic because it has no record" becomes a number (miss_total), not a guess. */
 static unsigned long g_fmap_miss;
 
+/* S515: the record table is GLOBAL, not per-conn. A fork clones the parent's
+ * VMAs but not its bookkeeping, so a forked child executed libc through
+ * mappings no table of its own had ever heard of — which is exactly the shape
+ * 514's miss-sum showed (100% at bad-trap, same three VAs, 0 at death-map). One
+ * bounded static table, keyed by VA, is what "coverage" actually means here. */
+#define UML_NT_FMAP_GLOBAL 256
+static struct uml_nt_fmap g_fmap[UML_NT_FMAP_GLOBAL];
+static int g_fmap_n;
+
+static struct uml_nt_fmap *fmap_for(unsigned long long va)
+{
+	int i;
+
+	for (i = 0; i < g_fmap_n; i++)
+		if (g_fmap[i].used && va >= g_fmap[i].start &&
+		    va < g_fmap[i].end)
+			return &g_fmap[i];
+	return NULL;
+}
+
+/* S515: the classification of a VA that a GLOBAL record covers: 1 = found, and
+ * *why names it. The two labels are the whole point of the slice. */
+int uml_nt_fmap_class(unsigned long long va, const char **why)
+{
+	struct uml_nt_fmap *m = fmap_for(va);
+	unsigned long long off;
+	int k;
+
+	if (m == NULL)
+		return 0;
+	if (m->nexec < 0) {
+		*why = "file-map-unknown";
+		return 1;
+	}
+	off = m->file_off + (va - m->start);
+	for (k = 0; k < m->nexec && k < 8; k++)
+		if (off >= m->exec[k].off && off < m->exec[k].end) {
+			*why = "libc-text";
+			return 1;
+		}
+	*why = "libc-data";
+	return 1;
+}
+
 int uml_nt_fmap_covered(void *conn, unsigned long long va)
 {
 	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
 	int i;
 
+	(void)conn;
+	if (fmap_for(va) != NULL)
+		return 1;
 	if (c == NULL)
 		return 0;
-	for (i = 0; i < UML_NT_FMAP_MAX; i++)
-		if (c->fmap[i].used && va >= c->fmap[i].start &&
-		    va < c->fmap[i].end)
-			return 1;
 	for (i = 0; i < UML_NT_LAZY_MAX; i++)
 		if (c->lazy[i].used && va >= c->lazy[i].start &&
 		    va < c->lazy[i].end)
@@ -2249,6 +2292,12 @@ void uml_nt_fmap_miss_summary(void)
 /* S512: read a file's own PF_X PT_LOADs (bounded) and remember them for the VA
  * span that mapping occupies. nexec = -1 means "could not parse" — nothing may
  * then claim that mapping's text is text. */
+
+int uml_nt_fmap_records(void)
+{
+	return g_fmap_n;
+}
+
 static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
 			    unsigned long long start, unsigned long long len,
 			    unsigned long long file_off, struct file *f)
@@ -2258,14 +2307,18 @@ static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
 
 	if (c == NULL || f == NULL || len == 0)
 		return;
-	for (i = 0; i < UML_NT_FMAP_MAX; i++) {
-		if (!c->fmap[i].used) {
-			m = &c->fmap[i];
+	/* already covered? then the record exists (fresh+refill both land here) */
+	if (fmap_for(start) != NULL && fmap_for(start + len - 1) != NULL)
+		return;
+	for (i = 0; i < UML_NT_FMAP_GLOBAL; i++) {
+		if (!g_fmap[i].used) {
+			m = &g_fmap[i];
 			break;
 		}
 	}
 	if (m == NULL)
 		return;			/* table full: classification stays generic */
+	g_fmap_n++;
 	m->used = 1;
 	m->start = start;
 	m->end = start + len;
@@ -2308,11 +2361,13 @@ static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
 	{
 		static int fm_n;
 
-		if (fm_n++ < 8)
+		if (fm_n < 32) {
+			fm_n++;
 			os_info("[execpt] map pid %lu va=0x%llx+0x%llx "
-				"off=0x%llx exec_segments=%d\n",
+				"off=0x%llx exec_segments=%d records=%d\n",
 				(unsigned long)c->pid, start, len, file_off,
-				m->nexec);
+				m->nexec, g_fmap_n);
+		}
 	}
 }
 
