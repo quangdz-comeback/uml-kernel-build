@@ -44,6 +44,9 @@
  * funnel; the tty write path here just rides it.
  */
 #include <linux/console.h>
+#include <linux/file.h>		/* S499: fget_raw/fput for [exec-fd] */
+#include <linux/kdev_t.h>	/* makedev/MAJOR */
+#include <linux/stat.h>		/* S_ISCHR */
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/major.h>
@@ -214,6 +217,10 @@ void uml_nt_con_diag_summary(void)
 
 /* ---- tty driver -------------------------------------------------------- */
 static struct tty_driver *g_driver;
+/* S499 (2): the console file's f_op, captured at the first open. Comparing a
+ * file's f_op against this turns "fd 0 IS the console" into a measurement
+ * instead of an assumption (the 498 question: the shell never read fd 0). */
+static const struct file_operations *g_con_fops;
 /* Two ports: index 0 = /dev/tty0 (used by getty@tty0.service),
  * index 1 = /dev/console (returned by nt_con_device for major 5, minor 1).
  * Separating them prevents getty@tty0's TIOCVHANGUP/session-exit from
@@ -226,7 +233,50 @@ static int nt_con_tty_open(struct tty_struct *tty, struct file *filp)
 {
 	int idx = (tty->index == 1) ? 1 : 0;
 
+	/* S499 (2): remember the shape the console is opened with. */
+	if (g_con_fops == NULL && filp != NULL)
+		g_con_fops = filp->f_op;
 	return tty_port_open(&g_port[idx], tty, filp);
+}
+
+/* S499 (2): FD IDENTITY at exec time. The fd table survives exec, so fd 0/1/2
+ * here ARE the new image's stdio. 498 proved the shell never read fd 0 and
+ * nobody could say whether that fd was even the console; this line answers it:
+ * console / tty-other / null / file / closed, with the device for a tty and the
+ * first path bytes for a regular file. */
+void uml_nt_console_note_exec_fds(int pid)
+{
+	int fd;
+
+	for (fd = 0; fd < 3; fd++) {
+		struct file *f = fget_raw((unsigned int)fd);
+		const char *kind = "closed";
+		unsigned dev = 0;
+
+		if (f != NULL) {
+			struct inode *in = file_inode(f);
+
+			if (g_con_fops != NULL && f->f_op == g_con_fops)
+				kind = "console";
+			else if (in != NULL && S_ISCHR(in->i_mode) &&
+				 in->i_rdev == MKDEV(1, 3))
+				kind = "null";
+			else if (in != NULL && S_ISCHR(in->i_mode) &&
+				 MAJOR(in->i_rdev) == TTY_MAJOR) {
+				kind = "tty-other";
+				dev = (unsigned)in->i_rdev;
+			} else if (in != NULL && S_ISCHR(in->i_mode)) {
+				kind = "chr";
+			} else {
+				kind = "file";
+			}
+			if (in != NULL)
+				dev = (unsigned)in->i_rdev;
+			fput(f);
+		}
+		os_info("[exec-fd] pid=%d fd=%d kind=%s dev=%x\n",
+			pid, fd, kind, dev);
+	}
 }
 
 static void nt_con_tty_close(struct tty_struct *tty, struct file *filp)

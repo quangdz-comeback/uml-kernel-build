@@ -66,6 +66,10 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
  * a bogus layout from kvmalloc'ing wild). */
 #define UML_NT_ELF_ARG_BLOB_MAX (1ull << 20)
 
+/* S499: [argv] budget, shared with the caller half in skas/syscall.c (the two
+ * lines are a comparison, so they must run out together). */
+extern int uml_nt_exec_argv_log;
+
 /* The brk heap's VA headroom, carved at the TOP of the guest VA
  * window (binfmt places the 1-run heap VMA there; sys_brk grows it
  * upward within the reserve). 64 runs = 4MB — a systemd boot's heap
@@ -89,7 +93,7 @@ static int uml_nt_elf_wire_args(struct linux_binprm *bprm,
 				unsigned long long cap,
 				const unsigned char *rand16,
 				const struct uml_nt_elf_auxv *ax,
-				long long *used_out)
+				long long *used_out, int chain)
 {
 	unsigned long long blob_len, fn_len, done = 0, npages;
 	struct page **pages;
@@ -172,9 +176,71 @@ static int uml_nt_elf_wire_args(struct linux_binprm *bprm,
 	argv[bprm->argc] = NULL;
 	envp[bprm->envc] = NULL;
 
+	/* S499 (1): ARGV INTEGRITY, loader half. The splitter's product is what
+	 * the stack tables will hand the guest — print it element by element
+	 * (cap eight execs, eight elements) so the caller's [argv] line has a
+	 * counterpart: a difference between the two localizes the loss to the
+	 * guest->bprm step or to the bprm->stack step, and a count alone never
+	 * can. */
+	if (chain && uml_nt_exec_argv_log < 8) {
+		int ai;
+
+		uml_nt_exec_argv_log++;
+		os_info("[argv] bprm path=\"%.40s\" argc=%d envc=%d "
+			"blob=%llu\n", bprm->filename, bprm->argc,
+			bprm->envc, blob_len);
+		for (ai = 0; ai < bprm->argc && ai < 8; ai++)
+			os_info("[argv]   a[%d] len=%llu \"%.48s\"\n", ai,
+				(unsigned long long)__builtin_strlen(argv[ai]),
+				argv[ai]);
+	}
 	*used_out = uml_nt_elf_stack_tables(dst, va_base, cap, bprm->argc,
 					    argv, envp, rand16, ax);
 	rc = *used_out < 0 ? -E2BIG : 0;
+	/* S499 (1): and the GUEST'S OWN VIEW — read the vector back out of the
+	 * physical run the tables were written into (argc, the argv pointers,
+	 * the strings they point at) plus the first 64 bytes raw. If this
+	 * disagrees with the [argv] bprm line above, the marshalling is the bug
+	 * and this line is the evidence; if it agrees, the guest really was
+	 * exec'd with that argv. */
+	if (rc == 0) {
+		unsigned long long rsp = va_base + (cap - *used_out);
+		const unsigned long long *v =
+			(const unsigned long long *)((char *)dst +
+						     (cap - *used_out));
+		unsigned long long gargc = v[0];
+		int ai;
+
+		os_info("[argv-post] rsp=0x%llx argc=%llu vec0=0x%llx "
+			"vec1=0x%llx\n", rsp, gargc, v[0], v[1]);
+		os_info("[wire-raw] rsp-64:");
+		{
+			const unsigned char *raw = (const unsigned char *)v;
+			int ri;
+
+			for (ri = 0; ri < 64; ri++)
+				os_info("%02x%s", raw[ri],
+					((ri & 15) == 15) ? "\n" : " ");
+		}
+		for (ai = 0; ai < (int)gargc && ai < 8; ai++) {
+			unsigned long long sp = v[1 + ai];
+
+			if (sp >= va_base && sp < va_base + cap) {
+				const char *gs = (const char *)dst +
+						 (sp - va_base);
+
+				os_info("[argv-post]   a[%d] ptr=0x%llx len=%llu "
+					"\"%.48s\"\n", ai, sp,
+					(unsigned long long)__builtin_strlen(gs),
+					gs);
+			} else {
+				os_info("[argv-post]   a[%d] ptr=0x%llx "
+					"OUTSIDE the stack run — the vector "
+					"does not point where it must\n",
+					ai, sp);
+			}
+		}
+	}
 out:
 	kvfree(envp);
 	kvfree(argv);
@@ -543,7 +609,9 @@ static int uml_nt_load_binary(struct linux_binprm *bprm)
 				  (char *)uml_boot.physmem_base +
 				  stk->run_off,
 				  stack_top - UML_NT_PHYS_RUN_SIZE,
-				  UML_NT_PHYS_RUN_SIZE, rnd, &ax, &used);
+				  UML_NT_PHYS_RUN_SIZE, rnd, &ax, &used,
+				  c != NULL && (uml_nt_conn_is_login(c) ||
+						c->chain_login));
 	if (rc) {
 		os_info("binfmt_umlnt: stack tables failed rc=%d\n", rc);
 		return rc;

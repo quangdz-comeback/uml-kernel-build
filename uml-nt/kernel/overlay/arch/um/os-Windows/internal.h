@@ -37,6 +37,10 @@ int uml_nt_console_feed_port(void);
  * HUPPING flags. A read that returns 0 must be attributable: a hung-up console
  * is a different repair from a zero-timeout one. -1 = no tty on this port. */
 void uml_nt_console_tty_state(int port, int *count, int *hunged, int *hupping);
+
+/* S499 (2): the fd 0/1/2 identity at exec time — console / tty-other / null /
+ * file / closed (the 498 question: the shell never read fd 0). */
+void uml_nt_console_note_exec_fds(int pid);
 void uml_nt_console_deliver_marker(int pid);
 void *uml_nt_console_port_itty(int port);
 int uml_nt_console_flush_port(int dport);

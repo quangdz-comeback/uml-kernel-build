@@ -2889,6 +2889,9 @@ static unsigned long long sys_fork_real(struct uml_nt_stub_conn *c,
  * bails the protocol round — the dead stub gets no evt_out) and the
  * userspace() loop restarts on the new conn. */
 static int exec_pending;
+/* S499: [argv] budget — eight execs, every element of each. Shared with
+ * skas/binfmt.c (the caller line and the loader line are a comparison). */
+int uml_nt_exec_argv_log;
 static int ioctl_once; /* M5.1c.3 diag: the ioctl-done breadcrumb, once */
 
 int uml_nt_syscall_consume_exec(void)
@@ -2914,6 +2917,7 @@ static unsigned long long sys_execve(struct uml_nt_stub_conn *c,
 	char path[UML_NT_EXEC_STRLEN + 1];
 	char (*strs)[UML_NT_EXEC_STRLEN + 1];
 	const char **kargv, **kenvp;
+	unsigned long long gptr[UML_NT_EXEC_MAX_STR];
 	unsigned long long i, nav = 0, nev = 0;
 	int rc;
 
@@ -2957,6 +2961,7 @@ static unsigned long long sys_execve(struct uml_nt_stub_conn *c,
 						UML_NT_EXEC_STRLEN) < 0)
 				goto efault;
 			kargv[nav] = strs[nav];
+			gptr[nav] = p;
 			nav++;
 		}
 	}
@@ -2983,6 +2988,34 @@ static unsigned long long sys_execve(struct uml_nt_stub_conn *c,
 	kenvp[nev] = NULL;
 	os_info("[syscall] execve(%s): %llu argv, %llu envp — calling "
 		"kernel_execve\n", path, nav, nev);
+	/* S499 (1): ARGV INTEGRITY, caller half. "execve(/usr/bin/id): 2 argv"
+	 * is a COUNT, and a count cannot show that an element came back rotated
+	 * or that one argument was split on its space ("id -u" -> "-u","id").
+	 * Name every element with its pointer and length, for the first eight
+	 * execs of the login chain, so the binfmt's own [argv] line has
+	 * something to be compared against instead of trusted. */
+	/* LOGIN CHAIN ONLY. The first cut keyed on "absolute path" and the
+	 * budget was spent by systemd's own generators before login ever ran:
+	 * eight slots, eight execs, and the one exec that matters (the shell)
+	 * never printed. The chain flags are the honest gate. */
+	if (uml_nt_exec_argv_log < 8 &&
+	    (uml_nt_conn_is_login(c) || c->chain_login)) {
+		uml_nt_exec_argv_log++;
+		os_info("[argv] caller pid=%d path=\"%.40s\" argc=%llu envp=%llu "
+			"argvp=0x%llx\n", (int)c->pid, path, nav, nev, a[1]);
+		for (i = 0; i < nav && i < 8; i++)
+			os_info("[argv]   a[%llu] ptr=0x%llx len=%llu \"%.48s\"\n",
+				i, gptr[i],
+				(unsigned long long)strlen(kargv[i]),
+				kargv[i]);
+	}
+	/* S499 (2): FD IDENTITY at the moment of the exec — the question 498
+	 * left open is "is the shell's stdin the console at all?". The fd table
+	 * survives exec, so this is the shell's own view of fd 0/1/2. Login
+	 * chain only: systemd's generators answer "null" 150 times and say
+	 * nothing about the shell. */
+	if (uml_nt_conn_is_login(c) || c->chain_login)
+		uml_nt_console_note_exec_fds((int)c->pid);
 	/* M5.6a [pivot trace]: the conn this exec birth creates adopts
 	 * this name (mmctx_init → uml_nt_fork_seed) — the TF trace arms
 	 * for the login class only, and every pivot line names the
