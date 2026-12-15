@@ -2454,6 +2454,65 @@ void userspace(struct uml_pt_regs *regs)
 										((unsigned long long)so) &
 										~(UML_NT_PHYS_RUN_SIZE - 1));
 							}
+							/* S502 (A): WAS THE RIP INSIDE DATA?
+							 * c000001d at a rip that spells ASCII is
+							 * "data executed", and the word the log
+							 * needs is not "illegal instruction" but
+							 * WHICH REGION the jump landed in and
+							 * whether it may be executed at all. The
+							 * VMAs carry prot+flags, so the verdict
+							 * is a lookup, not a guess; the 16 bytes
+							 * at rip are dumped raw so a byte that is
+							 * printable is visible as such, and
+							 * [tomb]/[tomb-sc]/[tomb-hop] (printed
+							 * just above) carry the syscalls and the
+							 * hop that led here. */
+							{
+								struct uml_nt_vma *dv =
+									c->mm != NULL ?
+									uml_nt_vma_find(c->mm,
+										c->d->unowned_rip) :
+									NULL;
+								unsigned long long d16[2] = {0, 0};
+
+								if (c->mm != NULL) {
+									long long d631 =
+										uml_nt_vma_translate(
+											c->mm,
+											c->d->unowned_rip, 16);
+
+									if (d631 >= 0)
+										__builtin_memcpy(d16,
+										       (char *)uml_boot.physmem_base +
+										       d631, 16);
+								}
+								os_info("[data-exec] pid=%lu cmd=%u "
+									"rip=0x%llx vma=[0x%llx,0x%llx) "
+									"prot=0x%x flags=0x%x file=%d "
+									"exec_ok=%d bytes=%016llx%016llx "
+									"=> %s\n",
+									(unsigned long)c->pid,
+									(unsigned)c->d->unowned_last_cmd,
+									c->d->unowned_rip,
+									dv ? dv->start : 0,
+									dv ? dv->end : 0,
+									dv ? dv->prot : 0,
+									dv ? dv->flags : 0,
+									dv ? ((dv->flags & UML_NT_VMA_FILE) ?
+									      1 : 0) : -1,
+									dv ? (uml_nt_prot_execable(
+										dv->prot) ? 1 : 0) : -1,
+									d16[0], d16[1],
+									dv == NULL ? "rip OUTSIDE every VMA "
+										"(a wild pointer was called)" :
+									!uml_nt_prot_execable(dv->prot) ?
+										"DATA-EXEC: rip is in a "
+										"non-executable region — a "
+										"return address/timeout table/"
+										"parsed string was CALLED" :
+										"rip is in an executable "
+										"region (image or JIT)");
+							}
 						}
 					}
 					os_dump_core();

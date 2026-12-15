@@ -6221,6 +6221,35 @@ void uml_nt_sc_dump_final(struct uml_nt_stub_conn *c)
 		os_info("[ab] end variant=%d exec=\"%.32s\" read0=%u prompt=%s\n",
 			uml_nt_ab_get(), uml_nt_exec_path_get(),
 			c->con_read_n, uml_nt_con_prompt_seen() ? "yes" : "no");
+		/* S502 (B): BISECT THE PROFILE. With the real login shell (ab=0)
+		 * bash exits before reading its console, and "the profile did it"
+		 * is a name, not a step. The last 32 syscalls of the conn that
+		 * carried the shell, oldest first, with a0 and the return, so the
+		 * profile step that ends it is visible in order (open /etc/profile,
+		 * read, close, then the step that exits). Only for the shell's own
+		 * conn, and only when it really is the shell. */
+		if (uml_nt_exec_path_is_shell(uml_nt_exec_path_get()) &&
+		    !uml_nt_conn_is_login(c)) {
+			unsigned nse = c->sc_total < 32 ? c->sc_total : 32;
+			unsigned k;
+
+			os_info("[shell-exit] pid %lu total=%u last %u (oldest "
+				"first):\n", (unsigned long)c->pid, c->sc_total,
+				nse);
+			for (i = 0; i < nse; i++) {
+				unsigned slot =
+					(c->sc_ri + 200u - nse + i) % 200u;
+
+				os_info("[shell-exit]   nr=%llu a0=0x%llx "
+					"a1=0x%llx ret=%lld rip=0x%llx\n",
+					(unsigned long long)c->sc_ring[slot].nr,
+					(unsigned long long)c->sc_ring[slot].a0,
+					(unsigned long long)c->sc_ring[slot].a1,
+					(long long)c->sc_ring[slot].ret,
+					(unsigned long long)c->sc_ring[slot].rip);
+			}
+			(void)k;
+		}
 	}
 	/* S439: the caller chain, most recent first-class. */
 	for (i = 0; i < 16 && i < c->ra_ri; i++) {
