@@ -14393,8 +14393,54 @@ const char *uml_nt_vma_class(void *conn, unsigned long long rip)
 		return "outside";
 	if (uml_nt_imgwatch_is_image(c, v->run_off))
 		return "elf-text";
-	if (v->flags & UML_NT_VMA_FILE)
+	if (v->flags & UML_NT_VMA_FILE) {
+		/* S512: a file-backed run is TEXT only if the rip sits on a byte
+		 * that the file's own PT_LOAD says is executable. 511 measured
+		 * 834 "into data" releases that were all ordinary libc text —
+		 * because the classifier had no PT_LOADs. Now it has them: the
+		 * mapping's lazy region carries the file's PF_X ranges in
+		 * file-offset space, so the byte is (va - region.start) +
+		 * region.file_off. Unknown file (nexec < 0) cannot claim text. */
+		int i;
+
+		/* S512: eager file maps (ld.so's libc) are recorded per
+		 * mapping, not as lazy regions — check those first. */
+		for (i = 0; i < UML_NT_FMAP_MAX; i++) {
+			struct uml_nt_fmap *m = &c->fmap[i];
+			unsigned long long off;
+			int k;
+
+			if (!m->used || rip < m->start || rip >= m->end)
+				continue;
+			if (m->nexec < 0)
+				return "file-map-unknown";
+			off = m->file_off + (rip - m->start);
+			for (k = 0; k < m->nexec && k < 8; k++)
+				if (off >= m->exec[k].off && off < m->exec[k].end)
+					return "libc-text";
+			return "libc-data";
+		}
+		for (i = 0; i < UML_NT_LAZY_MAX; i++) {
+			struct uml_nt_lazy_region *r = &c->lazy[i];
+			unsigned long long off;
+
+			if (!r->used || rip < r->start || rip >= r->end)
+				continue;
+			if (r->nexec < 0)
+				return "file-map-unknown";
+			off = r->file_off + (rip - r->start);
+			{
+				int k;
+
+				for (k = 0; k < r->nexec && k < 8; k++)
+					if (off >= r->exec[k].off &&
+					    off < r->exec[k].end)
+						return "libc-text";
+			}
+			return "libc-data";
+		}
 		return "file-map-data";
+	}
 	if (uml_nt_prot_execable(v->prot))
 		return "anon-exec";
 	return "non-exec";

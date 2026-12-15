@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * elfpt_model.h — S512: the EXECUTABLE ranges of a mapped file, from its own
+ * PT_LOADs.
+ *
+ * 511 proved why the console chain cannot tell libc's text from libc's data:
+ * the port classifies a file-backed run by "is it part of the exec's image
+ * set?", and libc.so is mapped by ld.so long after the exec, so ALL of libc —
+ * its text and its data — is called "file-map-data". 834 releases landed in
+ * that bucket in one boot, every one of them ordinary libc execution.
+ *
+ * The only honest source for "may this byte be executed?" is the file's own
+ * program headers: a PT_LOAD with PF_X says where text is. This header is the
+ * pure half — it walks phdrs the caller already read and produces the exec
+ * ranges in FILE OFFSET space (the port maps file offsets, not vaddrs), so a
+ * guest mapping can be tested with offset = file_off + (va - vma_start).
+ */
+#ifndef _UML_NT_ELFPT_MODEL_H
+#define _UML_NT_ELFPT_MODEL_H
+
+#define UML_NT_ELFPT_MAX	8
+
+struct uml_nt_elfpt_range {
+	unsigned long long off, end;	/* file-offset space */
+	unsigned long long vaddr;	/* for the log */
+};
+
+/* ELF64 program header fields we need (offsets fixed by the ABI). */
+#define UML_NT_PT_LOAD_	1u
+#define UML_NT_PF_X_	1u
+
+static inline unsigned int uml_nt_elfpt_u32(const unsigned char *p)
+{
+	return (unsigned int)p[0] | ((unsigned int)p[1] << 8) |
+	       ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
+}
+
+static inline unsigned long long uml_nt_elfpt_u64(const unsigned char *p)
+{
+	return (unsigned long long)uml_nt_elfpt_u32(p) |
+	       ((unsigned long long)uml_nt_elfpt_u32(p + 4) << 32);
+}
+
+/* Walk `phnum` phdrs (already read from the file) and collect the PF_X
+ * PT_LOAD ranges in file-offset space. Returns the count, or -1 if the
+ * phdr table is not one we can read (a bad-ELF mapping must be loud). */
+static inline int uml_nt_elfpt_exec_ranges(const unsigned char *ph,
+					   unsigned int phnum,
+					   unsigned int phentsize,
+					   struct uml_nt_elfpt_range *out,
+					   int max)
+{
+	unsigned int i;
+	int n = 0;
+
+	if (ph == 0 || phentsize < 56 || max <= 0)
+		return -1;
+	for (i = 0; i < phnum && n < max; i++) {
+		const unsigned char *e = ph + (unsigned long)i * phentsize;
+		unsigned int type = uml_nt_elfpt_u32(e);
+		unsigned int flags = uml_nt_elfpt_u32(e + 4);
+		unsigned long long off = uml_nt_elfpt_u64(e + 8);
+		unsigned long long vaddr = uml_nt_elfpt_u64(e + 16);
+		unsigned long long filesz = uml_nt_elfpt_u64(e + 32);
+		unsigned long long memsz = uml_nt_elfpt_u64(e + 40);
+
+		if (type != UML_NT_PT_LOAD_ || !(flags & UML_NT_PF_X_))
+			continue;
+		out[n].off = off;
+		/* A segment's executable bytes are the FILE bytes (the bss tail
+		 * past filesz is zeroes, never code). memsz only matters when
+		 * it is smaller (malformed) — clamp, do not trust it. */
+		out[n].end = off + (filesz != 0 && filesz < memsz ?
+				    filesz : (filesz != 0 ? filesz : memsz));
+		out[n].vaddr = vaddr;
+		n++;
+	}
+	return n;
+}
+
+/* Is a FILE OFFSET inside one of the exec ranges? */
+static inline int uml_nt_elfpt_offset_exec(const struct uml_nt_elfpt_range *r,
+					   int n, unsigned long long off)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		if (off >= r[i].off && off < r[i].end)
+			return 1;
+	return 0;
+}
+
+#endif /* _UML_NT_ELFPT_MODEL_H */

@@ -141,6 +141,9 @@ jobs:
           # S511: the round whose release target first lands in file-backed data,
           # with the syscall and args of the round before it.
           bash uml-nt/tests/test_bad_trap.sh
+          # S512: a mapped file's PF_X PT_LOADs decide what may execute —
+          # libc-text vs libc-data vs unknown.
+          bash uml-nt/tests/test_execpt.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -255,6 +258,7 @@ jobs:
             uml-nt/tests/test_bad_ra.sh \
             uml-nt/tests/test_resume_rip.sh \
             uml-nt/tests/test_bad_trap.sh \
+            uml-nt/tests/test_execpt.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

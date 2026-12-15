@@ -51,6 +51,7 @@ static inline int uml_nt_heavy_on(void)
 #include <bench.h>
 #include <uaccess_walk.h>
 #include <lazyfile_model.h>
+#include <elfpt_model.h>	/* S512: a mapped file's own PF_X ranges */
 #include <d20sweep_model.h>
 #include <fillrehome_model.h>
 #include <ttymodel.h>
@@ -1827,6 +1828,54 @@ static int lazy_register(struct uml_nt_stub_conn *c, unsigned long long va,
 	r->file = f;
 	r->used = 1;
 	r->touched_runs = 0;
+	/* S512: read THIS file's own PT_LOADs once, and keep only the PF_X
+	 * ranges (file-offset space). A file we cannot parse gets nexec = -1 —
+	 * "unknown", so nothing may claim its text is text. */
+	r->nexec = -1;
+	{
+		unsigned char hdr[64];
+		loff_t pos0 = 0;
+		long long got = kernel_read(f, hdr, sizeof(hdr), &pos0);
+
+		if (got == (long long)sizeof(hdr) && hdr[0] == 0x7f &&
+		    hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F') {
+			unsigned long long phoff = 0;
+			unsigned int phentsize = 0, phnum = 0, i;
+			unsigned long long need;
+
+			for (i = 0; i < 8; i++)
+				phoff |= (unsigned long long)hdr[32 + i]
+					 << (8 * i);
+			for (i = 0; i < 2; i++)
+				phentsize |= (unsigned int)hdr[54 + i]
+					     << (8 * i);
+			for (i = 0; i < 2; i++)
+				phnum |= (unsigned int)hdr[56 + i] << (8 * i);
+			need = (unsigned long long)phentsize * phnum;
+			if (phentsize >= 56 && phnum > 0 && phnum <= 64 &&
+			    need <= 4096) {
+				unsigned char phb[4096];
+				loff_t pos1 = (loff_t)phoff;
+
+				if (kernel_read(f, phb, (size_t)need, &pos1)
+				    == (long long)need)
+					r->nexec = uml_nt_elfpt_exec_ranges(
+						phb, phnum, phentsize,
+						(struct uml_nt_elfpt_range *)
+							r->exec, 8);
+			}
+		}
+	}
+	if (lazy_reg_budget > 0 || r->nexec >= 0) {
+		static int ex_n;
+
+		if (r->nexec >= 0 && ex_n++ < 8)
+			os_info("[execpt] pid %lu fsize=%llu exec_segments=%d "
+				"first=[0x%llx,0x%llx)\n",
+				(unsigned long)c->pid, fsize, r->nexec,
+				r->nexec > 0 ? r->exec[0].off : 0ull,
+				r->nexec > 0 ? r->exec[0].end : 0ull);
+	}
 	g_regions++;
 	g_file_runs += slen >> UML_NT_PHYS_RUN_SHIFT;
 	if (lazy_reg_budget > 0) {
@@ -2128,6 +2177,76 @@ void uml_nt_lazy_drop(struct uml_nt_stub_conn *c)
 	}
 }
 
+/* S512: read a file's own PF_X PT_LOADs (bounded) and remember them for the VA
+ * span that mapping occupies. nexec = -1 means "could not parse" — nothing may
+ * then claim that mapping's text is text. */
+static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
+			    unsigned long long start, unsigned long long len,
+			    unsigned long long file_off, struct file *f)
+{
+	struct uml_nt_fmap *m = NULL;
+	int i;
+
+	if (c == NULL || f == NULL || len == 0)
+		return;
+	for (i = 0; i < UML_NT_FMAP_MAX; i++) {
+		if (!c->fmap[i].used) {
+			m = &c->fmap[i];
+			break;
+		}
+	}
+	if (m == NULL)
+		return;			/* table full: classification stays generic */
+	m->used = 1;
+	m->start = start;
+	m->end = start + len;
+	m->file_off = file_off;
+	m->nexec = -1;
+	{
+		unsigned char hdr[64];
+		loff_t pos0 = 0;
+
+		if (kernel_read(f, hdr, sizeof(hdr), &pos0) ==
+		    (long long)sizeof(hdr) && hdr[0] == 0x7f &&
+		    hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F') {
+			unsigned long long phoff = 0;
+			unsigned int phentsize = 0, phnum = 0, k;
+			unsigned long long need;
+
+			for (k = 0; k < 8; k++)
+				phoff |= (unsigned long long)hdr[32 + k]
+					 << (8 * k);
+			for (k = 0; k < 2; k++)
+				phentsize |= (unsigned int)hdr[54 + k]
+					     << (8 * k);
+			for (k = 0; k < 2; k++)
+				phnum |= (unsigned int)hdr[56 + k] << (8 * k);
+			need = (unsigned long long)phentsize * phnum;
+			if (phentsize >= 56 && phnum > 0 && phnum <= 64 &&
+			    need <= 4096) {
+				unsigned char phb[4096];
+				loff_t pos1 = (loff_t)phoff;
+
+				if (kernel_read(f, phb, (size_t)need, &pos1)
+				    == (long long)need)
+					m->nexec = uml_nt_elfpt_exec_ranges(
+						phb, phnum, phentsize,
+						(struct uml_nt_elfpt_range *)
+							m->exec, 8);
+			}
+		}
+	}
+	{
+		static int fm_n;
+
+		if (fm_n++ < 8)
+			os_info("[execpt] map pid %lu va=0x%llx+0x%llx "
+				"off=0x%llx exec_segments=%d\n",
+				(unsigned long)c->pid, start, len, file_off,
+				m->nexec);
+	}
+}
+
 /* The fd is a GUEST fd in the serving task's files_struct (the same
  * table every routed sys_vfs call uses). */
 static unsigned long long sys_mmap_file(struct uml_nt_stub_conn *c,
@@ -2248,13 +2367,18 @@ static unsigned long long sys_mmap_file(struct uml_nt_stub_conn *c,
 				"%lld syscall(s) patched (D20)\n", addr,
 				len, p);
 		}
+		/* S512: record this mapping's file + the file's own PF_X
+		 * ranges BEFORE the fd reference goes, so a rip inside the
+		 * mapping can be classified as libc-text or libc-data instead
+		 * of "file-map-data". */
+		uml_nt_fmap_note(c, addr, len, off, f);
 		fdput(fdesc);
 		os_info("[syscall] mmap file 0x%llx+%llu prot=0x%x -> "
 			"refill 0x%llx off=0x%llx (size %llu, %d "
 			"chunk(s))%s\n", addr, len, lprot, addr, off,
 			fsize, nfile,
 			(lprot & SC_PROT_EXEC) ? " EXEC" : "");
-		/* S504 (1): a file mapping that asks for (or, by the port's
+	/* S504 (1): a file mapping that asks for (or, by the port's
 		 * union-privileged view, ends up with) execute — name the
 		 * permissions it produced. */
 		if (uml_nt_conn_is_login(c) || c->chain_login)

@@ -100,6 +100,8 @@ struct file;
  * file reference; any structural op over it (munmap/mprotect/refill)
  * materializes it eagerly first. */
 #define UML_NT_LAZY_MAX 4
+struct uml_nt_elfpt_range;	/* elfpt_model.h, S512 */
+
 struct uml_nt_lazy_region {
 	unsigned long long start, end;	/* run-aligned VA span */
 	unsigned long long file_off;	/* file offset of start */
@@ -107,6 +109,28 @@ struct uml_nt_lazy_region {
 	struct file *file;
 	int used;
 	unsigned long long touched_runs;
+	/* S512: the FILE's own executable ranges (PT_LOAD with PF_X), read once
+	 * at registration and kept in FILE-OFFSET space. nexec < 0 = not read
+	 * (unknown, so "text" cannot be claimed). */
+	int nexec;
+	struct {
+		unsigned long long off, end, vaddr;
+	} exec[8];
+};
+
+/* S512: the exec ranges of a FILE BACKING a mapping that is not a lazy region
+ * (ld.so's own libc maps are eager, not deferred). Keyed by the mapping's VA
+ * span, so the classifier can turn a rip into a file offset and ask the file's
+ * PT_LOADs. */
+#define UML_NT_FMAP_MAX 8
+struct uml_nt_fmap {
+	unsigned long long start, end;	/* guest VA span of the mapping */
+	unsigned long long file_off;	/* file offset of `start` */
+	int nexec;			/* -1 = file not parsed */
+	struct {
+		unsigned long long off, end, vaddr;
+	} exec[8];
+	int used;
 };
 
 /* One guest process (stub side of the D10 protocol). Lives in the
@@ -825,6 +849,8 @@ struct uml_nt_stub_conn {
 	 * on fork (a child's first touch materializes into its own mm),
 	 * dropped at mmctx destroy. */
 	struct uml_nt_lazy_region lazy[UML_NT_LAZY_MAX];
+	/* S512: per-mapping exec ranges for eager file maps (see struct). */
+	struct uml_nt_fmap fmap[UML_NT_FMAP_MAX];
 };
 
 /* M5.6a writer-hunt follow-up (stub_ctl.c): re-hash the run the
