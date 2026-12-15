@@ -77,6 +77,73 @@ void uml_nt_death_rip_vma(struct uml_nt_stub_conn *c);
 int uml_nt_login_chain(const struct uml_nt_stub_conn *c);
 #define login_conn(c) uml_nt_login_chain(c)
 void uml_nt_sample_push(struct uml_nt_stub_conn *c);
+/* S490 (2): the tomb. At the moment the death is DETECTED, say whose stack the
+ * thread was on and where it ended. The 489 referees died with the AV while NO
+ * handler ran (unhandled_calls=0, UNOWNED=0, veh_entries=1244) — the signature
+ * of a thread whose stack could not be used to dispatch an exception. The stub
+ * samples its own TEB + rsp every published round (stub_sp_*), so this is the
+ * last number it managed to write, with the round counter that proves the
+ * sampling was alive.
+ *
+ * Then the last eight syscalls the conn was served and the hop record: a death
+ * inside a syscall round has to name the round, not just the pid. */
+static void uml_nt_death_tomb(struct uml_nt_stub_conn *c)
+{
+	struct uml_nt_stub_data *d = c->d;
+	unsigned long long base, lim, rsp, k;
+	long long delta = 0;
+	int in_stack = 0;
+	int i;
+
+	if (d == 0)
+		return;
+	base = d->stub_sp_base;
+	lim = d->stub_sp_lim;
+	rsp = d->stub_sp;
+	if (base != 0 && lim != 0 && lim < base) {
+		in_stack = rsp >= lim && rsp < base;
+		delta = (long long)rsp - (long long)lim;
+	}
+	k = d->unowned_hist_n & 1ull;
+	os_info("[tomb] pid=%lu tib_base=0x%llx tib_limit=0x%llx "
+		"last_rsp=0x%llx tick=%llu rsp_in_own_stack=%d "
+		"rsp_delta_from_limit=%lld veh_phase=%llu round_step=%llu "
+		"cmd=%u body_sp_ok=%u body_sp_rsp=0x%llx body_sp_bad=%u "
+		"unowned_n=%llu newest_code=%08llx newest_rip=0x%llx "
+		"newest_rsp=0x%llx\n",
+		(unsigned long)c->pid, base, lim, rsp,
+		(unsigned long long)d->stub_sp_tick, in_stack, delta,
+		(unsigned long long)d->veh_phase,
+		(unsigned long long)d->round_step, (unsigned)d->cmd,
+		d->body_sp_ok, (unsigned long long)d->body_sp_rsp,
+		d->body_sp_bad,
+		(unsigned long long)d->unowned_hist_n,
+		(unsigned long long)(d->unowned_hist[k].code & 0xffffffffu),
+		(unsigned long long)d->unowned_hist[k].rip,
+		(unsigned long long)d->unowned_hist[k].rsp);
+	for (i = 0; i < 8; i++) {
+		unsigned slot = (c->sc_ri + 200u - 1u - (unsigned)i) % 200u;
+
+		os_info("[tomb-sc] i=%d nr=%llu a0=0x%llx a1=0x%llx "
+			"ret=%lld rip=0x%llx\n", i,
+			(unsigned long long)c->sc_ring[slot].nr,
+			(unsigned long long)c->sc_ring[slot].a0,
+			(unsigned long long)c->sc_ring[slot].a1,
+			(long long)c->sc_ring[slot].ret,
+			(unsigned long long)c->sc_ring[slot].rip);
+	}
+	os_info("[tomb-hop] stage=%llu seq=%llu round=%llu veh=%llu "
+		"steps=%u hop_ts=%llu tsc_per_us=%llu dtsc=%llu\n",
+		(unsigned long long)d->hop_stage,
+		(unsigned long long)d->hop_seq,
+		(unsigned long long)d->req_seq,
+		(unsigned long long)d->veh_entries,
+		(unsigned)d->round_step,
+		(unsigned long long)d->hop_ts,
+		(unsigned long long)d->tsc_per_us,
+		(unsigned long long)(d->tsc_death - d->hop_ts));
+}
+
 void uml_nt_sample_dump(const struct uml_nt_stub_conn *c);
 void uml_nt_death_exit_check(struct uml_nt_stub_conn *c);
 extern unsigned long long uml_nt_tick_spawn, uml_nt_tick_dbg;
@@ -1667,6 +1734,7 @@ void userspace(struct uml_pt_regs *regs)
 					uml_nt_death_rip_vma(c);
 					uml_nt_death_exit_check(c);
 					uml_nt_death_scan_exec(c);
+					uml_nt_death_tomb(c);
 					os_info("userspace: stub pid %d "
 						"died silently (%lu from "
 						"GetExitCodeProcess) — last "

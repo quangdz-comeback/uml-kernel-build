@@ -404,6 +404,7 @@ static void sample_stub_stack(void)
 	d->stub_sp_lim = limit;
 	if (d->stub_sp_min == 0 || sp < d->stub_sp_min)
 		d->stub_sp_min = sp;
+	d->stub_sp_tick++;
 }
 
 /* Shelley 169: the stack numbers ride EVERY answer-wait, not only the
@@ -2269,7 +2270,6 @@ static void record_host_side(const EXCEPTION_RECORD *er, const CONTEXT *c)
 
 static void report_unowned(const EXCEPTION_RECORD *er, const CONTEXT *c)
 {
-	static volatile LONG reported;
 	static char line[512];
 	MEMORY_BASIC_INFORMATION mbi;
 	unsigned long long slot = 0, above = 0;
@@ -2277,9 +2277,28 @@ static void report_unowned(const EXCEPTION_RECORD *er, const CONTEXT *c)
 	DWORD wrote;
 	int n;
 
-	if ((er->ExceptionCode & 0xC0000000u) != 0xC0000000u ||
-	    InterlockedExchange(&reported, 1) != 0)
+	if ((er->ExceptionCode & 0xC0000000u) != 0xC0000000u)
 		return;
+	/* S490 (1): LAST wins, not first. The old latch was
+	 * InterlockedExchange(&reported, 1) — the FIRST 0xC0… exception won and
+	 * every later one was dropped, so the exception that actually killed the
+	 * process was rarely the one in the record (489: two referees died with
+	 * UNOWNED=0 and no record at all). Two slots keep a 2-thread race from
+	 * losing the newest, and the kernel prints the newest.
+	 */
+	if (d != NULL) {
+		unsigned long long k = d->unowned_hist_n & 1ull;
+
+		d->unowned_hist_n++;
+		d->unowned_hist[k].code = (unsigned long long)er->ExceptionCode;
+		d->unowned_hist[k].rip = (unsigned long long)c->Rip;
+		d->unowned_hist[k].rsp = (unsigned long long)c->Rsp;
+		d->unowned_hist[k].addr = er->NumberParameters > 1 ?
+			(unsigned long long)er->ExceptionInformation[1] : 0;
+		d->unowned_hist[k].seq = d->unowned_hist_n;
+		MemoryBarrier();
+		d->unowned_seq_n = d->unowned_hist_n;
+	}
 	/* v15: the console line below is routinely cut at 19 bytes at
 	 * the death site — record the complete exception in the shared
 	 * block first (the kernel's death print reads it). seq LAST. */
@@ -3647,6 +3666,57 @@ static LONG CALLBACK veh_handler_body(EXCEPTION_POINTERS *ep)
 	if (c->EFlags & UML_NT_EFLAGS_TF)
 		ss_stray_record(c, c->Dr6, 1, (unsigned int)er->ExceptionCode);
 	gp_from_context(c, &d->regs);
+	/* S490 (3): after the guest context is recorded, the HOST stack we are
+	 * about to resume from must still be this thread's own. A resumption
+	 * from a stack that is not (the 489 shape: no handler ran, the process
+	 * died with the AV) cannot be caught by an exception handler — it has to
+	 * be caught here, before the guest is resumed. */
+	{
+		static int body_sp_budget = 16;
+		unsigned long long teb, base, lim, rsp;
+
+		__asm__ volatile("mov %%gs:0x30, %0" : "=r"(teb));
+		__asm__ volatile("mov %%rsp, %0" : "=r"(rsp));
+		base = *(unsigned long long *)(teb + 0x08);
+		lim = *(unsigned long long *)(teb + 0x10);
+		if (base != 0 && lim != 0 && lim < base) {
+			int ok = rsp >= lim && rsp < base;
+
+			d->body_sp_ok = ok ? 1u : 0u;
+			d->body_sp_rsp = rsp;
+			d->body_sp_base = base;
+			d->body_sp_lim = lim;
+			if (!ok) {
+				char rb[UML_NT_DIAG_CAP];
+
+				d->body_sp_bad++;
+				if (d->body_sp_bad <= 8)
+					STUB_DIAG(rb, "[body-sp-check] ok=0 "
+						  "rsp=0x%llx base=0x%llx "
+						  "limit=0x%llx bad=%u tick=%llu "
+						  "— NOT resuming the guest from a "
+						  "stack we cannot name\n",
+						  rsp, base, lim, d->body_sp_bad,
+						  d->stub_sp_tick);
+				/* do NOT resume the guest: a resumption from a stack
+				 * that is not this thread's cannot be caught by any
+				 * exception handler (489: the process died with the
+				 * raw AV and no handler ran). Leave a named exit code
+				 * instead of an unattributed death. */
+				exit_begin("body-sp-bad", 0x90);
+				ExitProcess(0x90);
+			} else if (body_sp_budget > 0 &&
+				   (d->stub_sp_tick % 64) == 0) {
+				char rb[UML_NT_DIAG_CAP];
+
+				body_sp_budget--;
+				STUB_DIAG(rb, "[body-sp-check] ok=%d rsp=0x%llx "
+					  "base=0x%llx limit=0x%llx tick=%llu\n",
+					  ok, rsp, base, lim,
+					  d->stub_sp_tick);
+			}
+		}
+	}
 
 	/* v16 trap-site witness: publish the 8 bytes at the trap RIP
 	 * through THIS process's view. The kernel diffs them against

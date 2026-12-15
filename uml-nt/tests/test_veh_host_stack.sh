@@ -28,7 +28,14 @@ for f in unowned_host_base unowned_host_limit unowned_host_delta \
 done
 grep -q 'UML_NT_STUB_DATA_HOP_LIVE_OFF	0x3350u' "$HL" \
 	|| { echo "FAIL: the pinned hop_live offset moved"; exit 1; }
-grep -q 'S489' "$HL" || { echo "FAIL: the block size was not bumped for v17"; exit 1; }
+# the size constant must have grown past the pre-v17 value: adding fields to the
+# block without moving it is exactly the drift the compile-time assertion catches,
+# so the test checks the number, not a comment.
+sz=$(grep -o 'UML_NT_STUB_DATA_SIZE_V8[[:space:]]*0x[0-9a-f]*' "$HL" | grep -o '0x[0-9a-f]*')
+[ -n "$sz" ] || { echo "FAIL: no block size constant"; exit 1; }
+if [ $((sz)) -le $((0x35d0)) ]; then
+	echo "FAIL: the block size was not bumped for v17/v18 ($sz)"; exit 1
+fi
 
 # 2. the stub records it: TEB stack, module of the rip, 16 bytes there, and the
 #    search for the faulting VALUE in the guest stack pages

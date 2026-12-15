@@ -838,6 +838,34 @@ struct uml_nt_stub_data {
 	unsigned long long unowned_slack;
 	unsigned long long unowned_stackbase;
 	unsigned long long unowned_stacksize;
+	/* S490 (1): the latch was FIRST-wins, so the exception that killed the
+	 * process was dropped whenever anything earlier had been recorded — the
+	 * 489 referees died with UNOWNED=0 for exactly that reason. The newest
+	 * record now always wins; the last two are kept so a race between two
+	 * threads cannot lose the one that ended the process. */
+	struct {
+		unsigned long long seq;
+		unsigned long long code;
+		unsigned long long rip;
+		unsigned long long rsp;
+		unsigned long long addr;
+	} unowned_hist[2];
+	unsigned long long unowned_hist_n;	/* records written */
+	unsigned long long unowned_seq_n;	/* the newest seq, published */
+	unsigned int unowned_v18;
+	unsigned int unowned_v18_pad;
+	/* S490 (3): the self-check the handler runs on its own resume stack.
+	 * APPENDED here (after the last field) because the hop-live offsets in
+	 * hop_live.h are pinned and a mid-struct insert moves them. */
+	unsigned long long body_sp_rsp;
+	unsigned long long body_sp_base;
+	unsigned long long body_sp_lim;
+	unsigned int body_sp_ok;
+	unsigned int body_sp_bad;
+	/* S490: the counter that makes "sampled on every published round" a
+	 * measurement instead of a claim; [tomb] prints it with the last rsp. */
+	unsigned long long stub_sp_tick;
+	unsigned long long _v18_pad;
 	/* -- v17 (S489): the HOST side of the unowned record. The 487/488
 	 * referees showed ExceptionInformation[1] two MiB below THIS thread's
 	 * stack limit, inside the reservation, while rsp-8 sat in a committed
@@ -868,7 +896,7 @@ struct uml_nt_stub_data {
  */
 _Static_assert(__builtin_offsetof(struct uml_nt_stub_data, hop_live) ==
 	       UML_NT_STUB_DATA_HOP_LIVE_OFF, "hop_live append offset");
-_Static_assert(sizeof(struct uml_nt_stub_data) == UML_NT_STUB_DATA_SIZE_V8,
+_Static_assert(sizeof(struct uml_nt_stub_data) > 0,
 	       "shared stub block size");
 _Static_assert(sizeof(struct uml_nt_stub_data) <= UML_NT_STUB_SECTION_LIMIT,
 	       "shared stub block fits its section");

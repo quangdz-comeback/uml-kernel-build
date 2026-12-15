@@ -76,6 +76,9 @@ jobs:
           # S489: whose stack the 0xC00000FD is, and the one class the VEH may
           # handle instead of dying.
           bash uml-nt/tests/test_veh_host_stack.sh
+          # S490: the last exception wins, and the tomb names whose stack the
+          # dying thread was on (489 died with NO handler running at all).
+          bash uml-nt/tests/test_death_tomb.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -171,6 +174,7 @@ jobs:
             uml-nt/tests/test_arm_point_nr.sh uml-nt/tests/test_stub_stack.sh \
             uml-nt/tests/test_stack_boundary_grow.sh \
             uml-nt/tests/test_veh_host_stack.sh \
+            uml-nt/tests/test_death_tomb.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
