@@ -1,0 +1,37 @@
+From: uml-nt <uml-nt@example.invalid>
+Subject: [PATCH 0021] um: no job control on the console driver class
+
+A console has no job control. Upstream says so for /dev/console by testing
+file->f_op->write_iter == redirected_tty_write in job_control(); a port whose
+console is a real tty_driver (TTY_DRIVER_TYPE_CONSOLE) never matches that test,
+so a reader whose process group differs from the tty's is sent SIGTTIN — whose
+default action is STOP. Referee 495 caught the consequence: a fake SIGTTIN sat
+in signal->shared_pending for an entire login chain (bit 21, handler=0,
+blocked=0, surviving three recalc_sigpending() calls), every blocking syscall
+answered -ERESTARTSYS, and the shell's child (165 rounds, healthy) was never
+reaped.
+
+The fix is at the SOURCE, not in the return path: a CONSOLE-typed driver never
+generates the signal, exactly as upstream's /dev/console never does.
+
+--- a/drivers/tty/n_tty.c
++++ b/drivers/tty/n_tty.c
+@@ -2108,6 +2108,17 @@
+ 	if (file->f_op->write_iter == redirected_tty_write)
+ 		return 0;
+ 
++	/* S496: the same exemption, expressed for the driver CLASS the console
++	 * uses. Upstream recognises /dev/console by the redirected write_iter
++	 * above; a port whose console is a real tty_driver (type CONSOLE) keeps
++	 * that write_iter, so the redirect test never matches and a background
++	 * reader is sent SIGTTIN — whose default action is STOP, which a login
++	 * chain can never recover from (login's own reader sits in a different
++	 * process group than the one the tty remembers). A console has no job
++	 * control: not "swallow the signal", but never generate it. */
++	if (tty->driver && tty->driver->type == TTY_DRIVER_TYPE_CONSOLE)
++		return 0;
++
+ 	return __tty_check_change(tty, SIGTTIN);
+ }
+ 
+

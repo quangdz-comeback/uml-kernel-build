@@ -53,4 +53,20 @@ static inline int uml_nt_sig_is_phantom(int clears, unsigned long long shared0,
 		shared0 != 0) ? 1 : 0;
 }
 
+/* S496: the default actions that need no handler. A signal whose default is
+ * IGNORE or CONTINUE is never going to be run by anybody — leaving its bit
+ * pending keeps TIF_SIGPENDING set and makes every blocking syscall restart
+ * forever (the SIGTTIN shape of 495 was the STOP variant of the same hole).
+ * x86-64 numbers, as the tree uses them. */
+#define UML_NT_SIGURG	23
+#define UML_NT_SIGCONT	18
+#define UML_NT_SIGCHLD	17
+#define UML_NT_SIGWINCH	28
+
+static inline int uml_nt_sig_default_ign_or_cont(int sig)
+{
+	return (sig == UML_NT_SIGCHLD || sig == UML_NT_SIGURG ||
+		sig == UML_NT_SIGWINCH || sig == UML_NT_SIGCONT) ? 1 : 0;
+}
+
 #endif /* __UML_NT_SIGRESOLVE_MODEL_H */

@@ -238,6 +238,58 @@ static unsigned long long call_vfs(struct uml_nt_stub_conn *c,
 				(int)c->pid, nr, (long long)ret, sig, handled,
 				(int)r, restarts, pending, tif, priv0, shared0,
 				blocked, fatal);
+			/* S496 (3): a pending signal whose default action is IGNORE
+			 * or CONTINUE will never be run by anybody, and its bit keeps
+			 * TIF_SIGPENDING set for the life of the task — every blocking
+			 * syscall then restarts forever. Dequeue it (both masks) and
+			 * recalculate: this is the one case where dropping the bit is
+			 * correct, and it is NOT the fix for a STOP-class signal (that
+			 * one must never be generated — patch 0021). */
+			if (sig != 0 && !handled && !blocked &&
+			    uml_nt_sig_default_ign_or_cont(sig)) {
+				static int sigdrop_n;
+
+				if (sigismember(&current->pending.signal, sig))
+					sigdelset(&current->pending.signal, sig);
+				if (current->signal != NULL &&
+				    sigismember(&current->signal->
+						shared_pending.signal, sig))
+					sigdelset(&current->signal->
+						  shared_pending.signal, sig);
+				recalc_sigpending();
+				if (sigdrop_n < 16) {
+					sigdrop_n++;
+					os_info("[sig-drop] pid=%d nr=%llu "
+						"sig=%d why=default-ign-or-cont "
+						"priv=0x%llx shared=0x%llx\n",
+						(int)c->pid, nr, sig,
+						(unsigned long long)
+						current->pending.signal.sig[0],
+						current->signal != NULL ?
+						(unsigned long long)current->
+						signal->shared_pending.signal.sig[0]
+						: 0ull);
+				}
+			}
+			/* S496 (3): and when a REAL signal is pending with no handler
+			 * (a STOP or a fatal default), the park point says so — nobody
+			 * may be left restarting on a signal no path ever delivers. */
+			if (pending && !handled && !blocked && sig != 0 &&
+			    !uml_nt_sig_default_ign_or_cont(sig)) {
+				static int sigcheck_n;
+				static unsigned long sig_stuck;
+
+				sig_stuck++;
+				if (sigcheck_n < 16) {
+					sigcheck_n++;
+					os_info("[sig-check] pid=%d nr=%llu "
+						"pending=0x%llx shared=0x%llx "
+						"delivered=0 sig=%d "
+						"sig_stuck=%lu\n",
+						(int)c->pid, nr, priv0, shared0,
+						sig, sig_stuck);
+				}
+			}
 			/* S495: recalculate the flag ONLY when both masks are empty
 			 * — a real (even blocked) signal keeps its flag, and
 			 * clearing it would lose the signal. This is the audit's
