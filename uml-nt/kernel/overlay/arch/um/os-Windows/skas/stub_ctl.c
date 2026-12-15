@@ -12757,6 +12757,73 @@ void uml_nt_unowned_region_census(struct uml_nt_stub_conn *c)
 	}
 }
 
+/* S489 (1)(2)(3)(4): the host side of an UNOWNED record.
+ *
+ * The 488 referee killed the guest-stack reading of the 0xC00000FD: rsp-8 sat in
+ * a COMMITTED guest stack page, while the exception's own address was two MiB
+ * below the stub thread's stack limit. So the record must carry the host stack,
+ * the module the rip is in, where the pointer VALUE exists, and what the VEH
+ * decided — otherwise the next round reads the same numbers and guesses again.
+ */
+void uml_nt_unowned_host_report(struct uml_nt_stub_conn *c)
+{
+	struct uml_nt_stub_data *d;
+	struct uml_nt_vma *v = NULL;
+	const char *why;
+	unsigned long long off = ~0ull;
+
+	if (c == NULL || (d = c->d) == NULL)
+		return;
+	if (c->mm != NULL && d->unowned_addr != 0)
+		v = uml_nt_vma_find(c->mm, d->unowned_addr);
+	if (v != NULL) {
+		long long o = uml_nt_vma_translate(c->mm, d->unowned_addr, 1);
+
+		off = o >= 0 && uml_nt_phys_block_check(c->ph, (long long)o, 1)
+			== 0 ? 1ull : 0ull;
+	}
+	/* the exception's OWN address against the guest VMA tree */
+	os_info("[map-view] addr=0x%llx vma=[0x%llx,0x%llx) prot=0x%x file=%d "
+		"committed=%llu ntcommitted=%u why=exception-addr\n",
+		(unsigned long long)d->unowned_addr,
+		v != NULL ? v->start : 0, v != NULL ? v->end : 0,
+		v != NULL ? (unsigned int)v->prot : 0,
+		(v != NULL && (v->flags & UML_NT_VMA_FILE)) ? 1 : 0,
+		off, d->unowned_in_host);
+	/* (1) which code was dereferencing — the stub itself or a host library */
+	os_info("[map-view] module=%s +0x%llx rip=0x%llx "
+		"insn16=%016llx %016llx ok=%u\n",
+		d->unowned_mod == 1 ? "stub.exe" :
+		(d->unowned_mod == 2 ? "ntdll.dll" : "unknown"),
+		(unsigned long long)d->unowned_mod_off,
+		(unsigned long long)d->unowned_rip,
+		(unsigned long long)d->unowned_mod_insn[0],
+		(unsigned long long)d->unowned_mod_insn[1],
+		d->unowned_insn16_ok);
+	/* (2) did the pointer value exist in guest memory at all */
+	os_info("[ptr-origin] found_in_guest=%u at=0x%llx base_found=%u "
+		"value=0x%llx addr=0x%llx\n",
+		d->unowned_ptr_found, (unsigned long long)d->unowned_ptr_at,
+		d->unowned_ptr_base_found,
+		(unsigned long long)d->unowned_regs[11],
+		(unsigned long long)d->unowned_addr);
+	/* (3)+(4) the host stack question and the VEH's answer */
+	why = (d->unowned_veh & 1u) ? "committed-read" :
+	      ((d->unowned_code == 0xc00000fdu) ? "continue-search" :
+	       "continue-search");
+	os_info("[veh-stack] code=%x addr=0x%llx rsp=0x%llx handled=%d why=%s "
+		"base=0x%llx limit=0x%llx delta_from_limit=%lld "
+		"in_host_reservation=%u veh=%u\n",
+		(unsigned)(d->unowned_code & 0xffffffffu),
+		(unsigned long long)d->unowned_addr,
+		(unsigned long long)d->unowned_rsp,
+		(d->unowned_veh & 1u) ? 1 : 0, why,
+		(unsigned long long)d->unowned_host_base,
+		(unsigned long long)d->unowned_host_limit,
+		(long long)d->unowned_host_delta, d->unowned_in_host,
+		d->unowned_veh);
+}
+
 /* S35: the margin a conn must already own before it can run — committed runs
  * under its stack bottom, mapped by the plan that brings it up. Needed twice:
  * at INIT for a conn born by exec (S34), and at the FORK SEED for a chain child

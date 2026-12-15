@@ -73,6 +73,9 @@ jobs:
           # S488: an in-VMA uncommitted stack page must reach the grow path
           # (referee 487's last wall: 0xC00000FD, grow_refused=0).
           bash uml-nt/tests/test_stack_boundary_grow.sh
+          # S489: whose stack the 0xC00000FD is, and the one class the VEH may
+          # handle instead of dying.
+          bash uml-nt/tests/test_veh_host_stack.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -167,6 +170,7 @@ jobs:
             uml-nt/tests/test_exec_chain_inherit.sh \
             uml-nt/tests/test_arm_point_nr.sh uml-nt/tests/test_stub_stack.sh \
             uml-nt/tests/test_stack_boundary_grow.sh \
+            uml-nt/tests/test_veh_host_stack.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

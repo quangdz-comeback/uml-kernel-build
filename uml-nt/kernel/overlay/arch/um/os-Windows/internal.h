@@ -82,6 +82,9 @@ unsigned long long uml_nt_stack_slack_min(void);
  * under the region, so "VMA exists, page not committed" is separable from
  * "beyond vm_start". */
 void uml_nt_unowned_region_census(struct uml_nt_stub_conn *c);
+/* S489: the host side of the same record — the thread's stack limits, the
+ * module the rip is in, where the faulting VALUE exists, and the VEH verdict. */
+void uml_nt_unowned_host_report(struct uml_nt_stub_conn *c);
 void uml_nt_con_diag_flush_in(void);
 void uml_nt_con_diag_flush_out(void);
 void uml_nt_con_diag_arm_commit(void);

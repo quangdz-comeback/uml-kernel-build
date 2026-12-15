@@ -2134,6 +2134,139 @@ static void prot_truth_sample(uintptr_t resume_va)
 	 * the VMA — and counts the disagreement here. */
 }
 
+static int veh_readable_n(unsigned long long va, unsigned long long len);
+
+/* S489 (1)(2)(3): the host side of an unowned record. Three questions, one
+ * pass, because the stub is the only side that can answer them:
+ *   - whose stack is the faulting address in? (TEB StackBase/StackLimit)
+ *   - which module is the rip in, and what are the 16 bytes there? (is it OUR
+ *     code dereferencing, or a host library's?)
+ *   - where did the pointer VALUE exist? Search the guest stack pages for the
+ *     value of r11 (the register that held the faulting address); if it is in
+ *     guest memory, a guest pointer was copied out of it. If it is nowhere, the
+ *     host side made it up.
+ * Everything lands in the shared block (v17); the kernel prints it. */
+/* S489 (4): the VEH's decision for a HOST-space stack fault, and the one class
+ * that used to die unowned. 0xC00000FD with the faulting address inside THIS
+ * thread's stack reservation is not the guest's stack and not the guest's page:
+ * the guest handed a host stack address to host code and the host read it. The
+ * read is harmless — the guest would get garbage — while CONTINUE_SEARCH kills
+ * the whole boot. So: commit the page, resume the instruction, and say so.
+ * Bounded (4 pages per boot) so a pointer walking the reservation cannot turn
+ * into an unbounded commit loop. */
+static int veh_stack_commits;
+static LONG veh_host_stack_decide(const EXCEPTION_RECORD *er, const CONTEXT *c)
+{
+	unsigned long long base = __readgsqword(0x08);
+	unsigned long long lim = __readgsqword(0x10);
+	unsigned long long addr = er->NumberParameters > 1 ?
+		(unsigned long long)er->ExceptionInformation[1] : 0;
+	unsigned long long page = addr & ~0xfffull;
+	const char *why;
+	LONG rv = EXCEPTION_CONTINUE_SEARCH;
+	int handled = 0;
+	char rb[UML_NT_DIAG_CAP];
+
+	if (er->ExceptionCode != 0xC00000FDu) {
+		why = "code";
+	} else if (lim == 0 || addr >= lim) {
+		why = "above-limit";
+	} else if (addr + 0x800000ull <= lim) {
+		why = "outside-reservation";
+	} else if (er->NumberParameters > 0 && er->ExceptionInformation[0] != 0) {
+		why = "not-a-read";
+	} else if (veh_stack_commits >= 4) {
+		why = "commit-budget";
+	} else {
+		void *p = VirtualAlloc((void *)(uintptr_t)page, 0x1000,
+				       MEM_COMMIT, PAGE_READWRITE);
+
+		veh_stack_commits++;
+		if (p != NULL) {
+			why = "committed-read";
+			handled = 1;
+			rv = EXCEPTION_CONTINUE_EXECUTION;
+		} else {
+			why = "commit-failed";
+		}
+	}
+	if (d != NULL) {
+		d->unowned_veh = (unsigned int)(handled ? 1 : 0) |
+				 (unsigned int)(veh_stack_commits ? 2 : 0);
+		MemoryBarrier();
+	}
+	STUB_DIAG(rb, "[veh-stack] code=%x addr=%llx rsp=%llx handled=%d "
+		  "why=%s base=0x%llx limit=0x%llx commits=%d\n",
+		  (unsigned)er->ExceptionCode, addr,
+		  (unsigned long long)c->Rsp, handled, why, base, lim,
+		  veh_stack_commits);
+	return rv;
+}
+
+static void record_host_side(const EXCEPTION_RECORD *er, const CONTEXT *c)
+{
+	unsigned long long base = __readgsqword(0x08);
+	unsigned long long lim = __readgsqword(0x10);
+	unsigned long long addr = er->NumberParameters > 1 ?
+		(unsigned long long)er->ExceptionInformation[1] : 0;
+	unsigned long long val = (unsigned long long)c->R11;
+	unsigned long long sb = base;
+	unsigned long long lo, hi, a;
+	int mi;
+
+	if (d == NULL)
+		return;
+	d->unowned_host_base = base;
+	d->unowned_host_limit = lim;
+	d->unowned_host_delta = lim != 0 ? (unsigned long long)
+		((long long)addr - (long long)lim) : 0;
+	/* "inside the reservation": below the limit and not miles below it */
+	d->unowned_in_host = (lim != 0 && addr < lim && addr + 0x800000ull > lim)
+		? 1u : 0u;
+	/* (1) module + the 16 bytes at RIP */
+	d->unowned_mod = 0;
+	d->unowned_mod_off = 0;
+	d->unowned_insn16_ok = 0;
+	for (mi = 0; mi < 2; mi++) {
+		unsigned long long b = d->mod_base[mi];
+		unsigned long long sz = d->mod_size[mi];
+
+		if (b != 0 && c->Rip >= b && c->Rip < b + sz) {
+			d->unowned_mod = (unsigned int)mi + 1u;
+			d->unowned_mod_off = (unsigned long long)c->Rip - b;
+			break;
+		}
+	}
+	if (veh_readable_n((unsigned long long)c->Rip, 16)) {
+		memcpy(d->unowned_mod_insn, (const void *)(uintptr_t)c->Rip,
+		       16);
+		d->unowned_insn16_ok = 1;
+	}
+	/* (2) where did the value live? Scan the guest stack pages the stub has
+	 * mapped, plus the thread's own stack base value (a pointer that is a
+	 * stack address is a different story than a random number). */
+	d->unowned_ptr_found = 0;
+	d->unowned_ptr_base_found = 0;
+	d->unowned_ptr_at = 0;
+	lo = d->stack_bottom != 0 ? d->stack_bottom : 0;
+	hi = d->stack_top_hint != 0 ? d->stack_top_hint : 0;
+	if (lo != 0 && hi > lo) {
+		for (a = lo; a + 8 <= hi; a += 8) {
+			unsigned long long q;
+
+			if (!veh_readable_n(a, 8))
+				continue;
+			memcpy(&q, (const void *)(uintptr_t)a, 8);
+			if (q == val && d->unowned_ptr_found == 0) {
+				d->unowned_ptr_found = 1;
+				d->unowned_ptr_at = a;
+			}
+			if (q == sb && d->unowned_ptr_base_found == 0)
+				d->unowned_ptr_base_found = 1;
+		}
+	}
+}
+
 static void report_unowned(const EXCEPTION_RECORD *er, const CONTEXT *c)
 {
 	static volatile LONG reported;
@@ -2209,8 +2342,11 @@ static void report_unowned(const EXCEPTION_RECORD *er, const CONTEXT *c)
 				d->unowned_stk_n = (unsigned int)i + 1;
 			}
 		}
+		record_host_side(er, c);
 		MemoryBarrier();
 		d->unowned_v16 = 1;
+		MemoryBarrier();
+		d->unowned_v17 = 1;
 		MemoryBarrier();
 		d->unowned_seq = 1;
 	}
@@ -3468,7 +3604,14 @@ static LONG CALLBACK veh_handler_body(EXCEPTION_POINTERS *ep)
 	 * Windows kills the process with 0x80000004 before the kernel
 	 * sees the tear. */
 	if (!is_syscall && !is_fault && !is_watch && !is_step && !is_exec) {
+		/* S489 (4): before giving up, ask the host-stack question. The
+		 * answer may be "commit the page and resume" instead of a dead
+		 * boot — and either way it is now a line with a verdict. */
+		LONG hv = veh_host_stack_decide(er, c);
+
 		report_unowned(er, c);
+		if (hv == EXCEPTION_CONTINUE_EXECUTION)
+			return EXCEPTION_CONTINUE_EXECUTION;
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 
@@ -3477,7 +3620,14 @@ static LONG CALLBACK veh_handler_body(EXCEPTION_POINTERS *ep)
 	if ((uintptr_t)c->Rip < (uintptr_t)d->ram_base ||
 	    (uintptr_t)c->Rip >=
 		    (uintptr_t)d->ram_base + d->ram_size) {
+		/* S489 (4): a host rip is the 487/488 death shape (rip in a host
+		 * module, address in the thread's own stack reservation). Same
+		 * question, same verdict line. */
+		LONG hv = veh_host_stack_decide(er, c);
+
 		report_unowned(er, c);
+		if (hv == EXCEPTION_CONTINUE_EXECUTION)
+			return EXCEPTION_CONTINUE_EXECUTION;
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 

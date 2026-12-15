@@ -838,6 +838,27 @@ struct uml_nt_stub_data {
 	unsigned long long unowned_slack;
 	unsigned long long unowned_stackbase;
 	unsigned long long unowned_stacksize;
+	/* -- v17 (S489): the HOST side of the unowned record. The 487/488
+	 * referees showed ExceptionInformation[1] two MiB below THIS thread's
+	 * stack limit, inside the reservation, while rsp-8 sat in a committed
+	 * guest stack page — so the question stopped being "which guest page"
+	 * and became "whose stack, and where did the pointer come from".
+	 * APPENDED after the last field on purpose: the trampolines write the
+	 * pinned offsets in hop_live.h, and a mid-struct insert moves them. */
+	unsigned long long unowned_host_base;	/* TEB StackBase at the trap */
+	unsigned long long unowned_host_limit;	/* TEB StackLimit */
+	unsigned long long unowned_host_delta;	/* addr - StackLimit, signed */
+	unsigned long long unowned_mod_off;	/* rip - module base */
+	unsigned long long unowned_mod_insn[2];	/* 16 bytes at rip, stub view */
+	unsigned long long unowned_ptr_at;	/* where the value was found */
+	unsigned int unowned_in_host;	/* addr below the thread's limit */
+	unsigned int unowned_mod;	/* 1 = stub.exe, 2 = ntdll.dll */
+	unsigned int unowned_insn16_ok;
+	unsigned int unowned_ptr_found;	/* r11's value in guest stack pages */
+	unsigned int unowned_ptr_base_found;	/* ... or StackBase's value */
+	unsigned int unowned_veh;	/* VEH verdict: 1 handled, 2 committed */
+	unsigned int unowned_v17;	/* written last */
+	unsigned int unowned_v17_pad;
 };
 
 /*

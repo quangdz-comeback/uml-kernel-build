@@ -2159,6 +2159,11 @@ void userspace(struct uml_pt_regs *regs)
 						 * committed or not, and the
 						 * regions under it. */
 						uml_nt_unowned_region_census(c);
+						/* S489 (1)(2)(3)(4): whose stack,
+						 * which module, where the pointer
+						 * value lived, and what the VEH
+						 * decided. */
+						uml_nt_unowned_host_report(c);
 						/* D28 follow-up: the exception
 						 * RIP's backing run + the
 						 * TO_GUEST ledger for it —
