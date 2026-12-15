@@ -2670,6 +2670,73 @@ void userspace(struct uml_pt_regs *regs)
 										shown);
 								}
 							}
+							/* S509 (1): [bad-ra] — WHICH VALUE IS BEING
+							 * USED AS A RETURN ADDRESS. The death record has
+							 * said "rip outside every VMA" since 502; the
+							 * question is which stack word carried it and
+							 * WHAT it is. Walking UP from rsp, every value
+							 * that lies outside all guest VMAs is named with
+							 * the word it sat in, and classified against the
+							 * round's own trampoline VA:
+							 *   host-is-tramp   the guest returned to the
+							 *                   stub's trampoline (our own
+							 *                   address, on a stack that was
+							 *                   overwritten)
+							 *   host-not-tramp  a foreign host pointer — then
+							 *                   [host-ptr-write] says who
+							 *                   published it
+							 * The trampoline VA of THIS round rides along so
+							 * the comparison is in the same record. */
+							{
+								unsigned long long ra_rsp =
+									c->d->unowned_rsp;
+								int shown_ra = 0;
+								unsigned long long i9;
+
+								os_info("[bad-ra] tramp_va=0x%llx "
+									"rsp=0x%llx walking up\n",
+									c->d->tramp_va, ra_rsp);
+								if (c->mm != NULL && ra_rsp != 0) {
+									for (i9 = 0; i9 < 512 &&
+									     shown_ra < 8; i9++) {
+										unsigned long long at =
+											ra_rsp + i9 * 8;
+										long long o9 =
+											uml_nt_vma_translate(
+												c->mm, at, 8);
+										unsigned long long v9 = 0;
+										const char *vd;
+
+										if (o9 < 0)
+											continue;
+										__builtin_memcpy(&v9,
+										       (char *)uml_boot.physmem_base +
+										       o9, 8);
+										if (v9 == 0)
+											continue;
+										if (uml_nt_vma_find(c->mm,
+												    v9) != NULL)
+											continue; /* guest-ok: a
+												   guest address */
+										vd = (v9 == c->d->tramp_va) ?
+											"host-is-tramp" :
+											"host-not-tramp";
+										shown_ra++;
+										os_info("[bad-ra] at=0x%llx "
+											"value=0x%llx "
+											"frame=0x%llx "
+											"verdict=%s\n",
+											at, v9, ra_rsp, vd);
+									}
+								}
+								os_info("[bad-ra] hits=%d %s\n",
+									shown_ra,
+									shown_ra ? "" :
+									"— no non-guest word in the "
+									"first 512 stack qwords (the "
+									"call came from a register, not "
+									"the stack)");
+							}
 							/* S503 (2): WHO PUT THE HOST POINTER THERE? A value
 							 * in the host image range got into memory the guest
 							 * uses as a jump target, so somebody PUBLISHED it.

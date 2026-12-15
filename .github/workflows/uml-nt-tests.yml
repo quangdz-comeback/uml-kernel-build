@@ -133,6 +133,9 @@ jobs:
           # S508: the stale-conn guard behind the nt_spin_thread fault, the
           # [host-ptr-write] publisher, and the runner's [kfault] symbolizer.
           bash uml-nt/tests/test_kfault_and_sites.sh
+          # S509: which stack word is the return address, and is it our own
+          # trampoline VA or a foreign host pointer?
+          bash uml-nt/tests/test_bad_ra.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -244,6 +247,7 @@ jobs:
             uml-nt/tests/test_death_map.sh \
             uml-nt/tests/test_bisect_flags.sh \
             uml-nt/tests/test_kfault_and_sites.sh \
+            uml-nt/tests/test_bad_ra.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
