@@ -261,6 +261,11 @@ int uml_nt_stack_grow(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 /* S487 (iii): every refusal above is counted, so a 0xC00000FD death can say
  * whether a grow was refused at all. */
 extern unsigned long uml_nt_stack_grow_refused;
+/* S488 (4): the same grow, entered from "the address is inside the stack VMA
+ * and its page is not committed" instead of from rsp proximity. */
+int uml_nt_stack_grow_covered(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
+			      unsigned long long addr,
+			      struct uml_nt_fault_plan *plan);
 
 /* Shelley 168: grow the stack at ANSWER time, before any exception can
  * need a dispatcher frame on it. Returns 1 = grew (the plan carries the

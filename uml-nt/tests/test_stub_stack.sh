@@ -51,7 +51,11 @@ grep -q 'unsigned long uml_nt_stack_grow_refused;' "$F" \
 	|| { echo "FAIL: no refusal counter"; exit 1; }
 grep -q 'extern unsigned long uml_nt_stack_grow_refused;' "$FH" \
 	|| { echo "FAIL: the counter is not exported"; exit 1; }
-blk=$(awk '/^int uml_nt_stack_grow\(/,/^}/' "$F")
+# S488 split the body: the proximity door (uml_nt_stack_grow) and the covered
+# door (uml_nt_stack_grow_covered) share stack_grow_do, and every refusal in the
+# three is counted.
+blk=$( { awk '/^static int stack_grow_do/,/^}/' "$F";
+         awk '/^int uml_nt_stack_grow\(/,/^}/' "$F"; } )
 bumps=$(printf '%s\n' "$blk" | grep -c 'uml_nt_stack_grow_refused++' || true)
 returns=$(printf '%s\n' "$blk" | grep -c 'return -1;' || true)
 if [ "$bumps" -ne "$returns" ] || [ "$bumps" -lt 4 ]; then

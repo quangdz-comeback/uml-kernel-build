@@ -2154,6 +2154,11 @@ void userspace(struct uml_pt_regs *regs)
 							c->d->tid,
 							uml_nt_stack_slack_min(),
 							uml_nt_stack_grow_refused);
+						/* S488 (1)+(2): what the address
+						 * actually is — VMA or not,
+						 * committed or not, and the
+						 * regions under it. */
+						uml_nt_unowned_region_census(c);
 						/* D28 follow-up: the exception
 						 * RIP's backing run + the
 						 * TO_GUEST ledger for it —

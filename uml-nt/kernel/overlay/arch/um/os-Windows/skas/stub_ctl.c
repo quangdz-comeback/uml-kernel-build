@@ -10633,15 +10633,51 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 
 			int sg = 0;
 
-			if (lz > 0)
+			if (lz > 0) {
 				rc = 0;
-			else if (lz < 0)
+			} else if (lz < 0) {
 				rc = -1;
-			else
+			} else {
+				/* S488: this is a BRANCH now. It was a bare
+				 * statement after an unbraced `else` — the
+				 * -Wmisleading-indentation the build has printed
+				 * for months — so "when the fault is not a
+				 * deferred file fault, it is ours to decide" was
+				 * not what the code did. */
 				c->serve_site = UML_NT_SERVE_FAULT;
 				sg = uml_nt_stack_grow(c->mm, c->ph,
 						       d->fault_addr,
 						       d->regs.rsp, &c->plan);
+				/* S488 (4): an address INSIDE the stack VMA whose
+				 * page is simply not committed is still a stack
+				 * fault. The proximity rule above answers "not
+				 * near rsp" and stops, which is how a covered
+				 * stack page can die with grow_refused=0. */
+				if (sg == 0) {
+					int fg = uml_nt_stack_grow_covered(
+						c->mm, c->ph, d->fault_addr,
+						&c->plan);
+
+					if (fg != 0) {
+						static int sbud;
+
+						sg = fg;
+						if (sbud < 16) {
+							sbud++;
+							os_info("[stack-boundary] pid %lu "
+								"addr=0x%llx is inside the stack "
+								"VMA [0x%llx,0x%llx) with no "
+								"committed page — grew "
+								"(floor 0x%llx)\n",
+								(unsigned long)c->pid,
+								d->fault_addr,
+								c->mm->stack_limit,
+								c->mm->stack_top,
+								c->mm->stack_limit);
+						}
+					}
+				}
+			}
 			if (sg > 0) {
 				static int grow_budget = 32;
 
@@ -12585,6 +12621,140 @@ int uml_nt_conn_is_login(const struct uml_nt_stub_conn *c)
 	    c->exec_path[i + 4] != 'n')
 		return 0;
 	return i == 0 || c->exec_path[i - 1] == '/';
+}
+
+/* S488 (1)+(2): at the UNOWNED record, the three addresses that decide what the
+ * fault WAS. Referee 487 left a 0xC00000FD with rsp inside the guest stack and
+ * grow_refused=0: either the VMA covers the address and the page is simply not
+ * committed, or the address is beyond vm_start and no grow was ever possible.
+ * One line per address answers it, and the 64 KiB below the region base is
+ * printed region-by-region so the bottom of the stack is a picture.
+ *
+ * The kernel asks the STUB's address space (c->proc) because the region that
+ * matters is the one the stub's thread actually sees. */
+static void uml_nt_regions_line(struct uml_nt_stub_conn *c, const char *why,
+				unsigned long long addr)
+{
+	struct uml_nt_vma *v = NULL;
+	MEMORY_BASIC_INFORMATION mbi;
+	SIZE_T got;
+	long long off = -1;
+	int committed = 0, ntcommitted = 0;
+
+	if (c->mm != NULL)
+		v = uml_nt_vma_find(c->mm, addr);
+	if (v != NULL)
+		off = uml_nt_vma_translate(c->mm, addr, 1);
+	if (off >= 0 && uml_nt_phys_block_check(c->ph,
+						(long long)off, 1) == 0)
+		committed = 1;
+	memset(&mbi, 0, sizeof(mbi));
+	got = nt->VirtualQueryEx(c->proc, (void *)(uintptr_t)addr, &mbi,
+				 sizeof(mbi));
+	if (got != 0 && mbi.State == 0x1000 /* MEM_COMMIT */)
+		ntcommitted = 1;
+	os_info("[map-view] addr=0x%llx vma=[0x%llx,0x%llx) prot=0x%x "
+		"file=%d committed=%d ntcommitted=%d why=%s\n",
+		addr, v != NULL ? v->start : 0, v != NULL ? v->end : 0,
+		v != NULL ? (unsigned int)v->prot : 0,
+		(v != NULL && (v->flags & UML_NT_VMA_FILE)) ? 1 : 0,
+		committed, ntcommitted, why);
+}
+
+void uml_nt_unowned_region_census(struct uml_nt_stub_conn *c)
+{
+	unsigned long long rsp, rbase = 0, rsize = 0;
+	MEMORY_BASIC_INFORMATION mbi;
+	SIZE_T got;
+	unsigned long long b_bottom = 0, b_top = 0;
+	int i;
+
+	if (c == NULL || c->d == NULL || c->proc == NULL)
+		return;
+	rsp = c->d->unowned_rsp;
+	memset(&mbi, 0, sizeof(mbi));
+	got = nt->VirtualQueryEx(c->proc, (void *)(uintptr_t)rsp, &mbi,
+				 sizeof(mbi));
+	if (got != 0) {
+		rbase = (unsigned long long)(uintptr_t)mbi.BaseAddress;
+		rsize = (unsigned long long)mbi.RegionSize;
+	}
+	/* the kernel's stack, and the stub's idea of it, side by side */
+	if (c->mm != NULL) {
+		b_top = c->mm->stack_top;
+		for (i = 0; i < c->mm->nvma; i++) {
+			struct uml_nt_vma *v = &c->mm->vma[i];
+
+			if (c->mm->stack_limit != 0 &&
+			    c->mm->stack_limit >= c->mm->stack_top)
+				break;
+			if (v->end > c->mm->stack_top ||
+			    v->start < c->mm->stack_limit)
+				continue;
+			if (b_bottom == 0 || v->start < b_bottom)
+				b_bottom = v->start;
+		}
+	}
+	os_info("[stack-vma] pid=%lu rsp=0x%llx b_bottom=0x%llx b_top=0x%llx "
+		"d_bottom=0x%llx d_top=0x%llx rbase=0x%llx rsize=0x%llx\n",
+		(unsigned long)c->pid, rsp, b_bottom, b_top,
+		(unsigned long long)c->d->stack_bottom,
+		(unsigned long long)c->d->stack_top_hint, rbase, rsize);
+
+	uml_nt_regions_line(c, "rsp-8", rsp - 8);
+	if (rbase != 0) {
+		uml_nt_regions_line(c, "region_base", rbase);
+		uml_nt_regions_line(c, "region_base-8", rbase - 8);
+	}
+	/* (2) the 64 KiB below the region base, one line per region */
+	if (rbase != 0) {
+		unsigned long long va = rbase > 0x10000ull ?
+					rbase - 0x10000ull : 0;
+		int n = 0;
+
+		os_info("[region-census] below=0x%llx base=0x%llx size=0x%llx "
+			"stack_limit=0x%llx stack_top=0x%llx\n", va, rbase,
+			rsize, c->mm != NULL ? c->mm->stack_limit : 0,
+			c->mm != NULL ? c->mm->stack_top : 0);
+		while (va < rbase && n < 8) {
+			struct uml_nt_vma *v = NULL;
+			unsigned long long rs, off = ~0ull;
+			long long po = -1;
+
+			memset(&mbi, 0, sizeof(mbi));
+			got = nt->VirtualQueryEx(
+				c->proc, (void *)(uintptr_t)va, &mbi,
+				sizeof(mbi));
+			if (got == 0) {
+				os_info("[region-census] va=0x%llx query=FAILED\n",
+					va);
+				break;
+			}
+			rs = (unsigned long long)mbi.RegionSize;
+			if (c->mm != NULL) {
+				v = uml_nt_vma_find(c->mm, va);
+				if (v != NULL)
+					po = uml_nt_vma_translate(c->mm, va, 1);
+			}
+			(void)off;
+			n++;
+			os_info("[region-census] va=0x%llx size=0x%llx "
+				"state=0x%llx prot=0x%lx type=0x%lx "
+				"vma_prot=0x%x vma_file=%d phys=%d\n",
+				va, rs, (unsigned long long)mbi.State,
+				(unsigned long)mbi.Protect,
+				(unsigned long)mbi.Type,
+				v != NULL ? (unsigned int)v->prot : 0,
+				(v != NULL && (v->flags & UML_NT_VMA_FILE)) ? 1 : 0,
+				(po >= 0 && uml_nt_phys_block_check(
+					c->ph, (long long)po, 1) == 0) ? 1 : 0);
+			if (rs == 0) {
+				va += 0x1000ull;
+				continue;
+			}
+			va += rs;
+		}
+	}
 }
 
 /* S35: the margin a conn must already own before it can run — committed runs

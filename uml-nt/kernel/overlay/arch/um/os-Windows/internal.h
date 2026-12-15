@@ -76,6 +76,12 @@ void uml_nt_exec_source_clear(void);
  * running minimum for the terminating report. */
 void uml_nt_stack_slack_probe(const char *at_fn);
 unsigned long long uml_nt_stack_slack_min(void);
+
+/* S488 (1)+(2): at a 0xC00000FD record, name what covers the faulting address
+ * (rsp-8, its VirtualQuery region base, and one byte below that) and the 64 KiB
+ * under the region, so "VMA exists, page not committed" is separable from
+ * "beyond vm_start". */
+void uml_nt_unowned_region_census(struct uml_nt_stub_conn *c);
 void uml_nt_con_diag_flush_in(void);
 void uml_nt_con_diag_flush_out(void);
 void uml_nt_con_diag_arm_commit(void);

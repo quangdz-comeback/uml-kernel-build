@@ -122,23 +122,16 @@ static int plan_guards(const struct uml_nt_mm *mm,
  * other stack (the thread's own, or the guest's below its floor). */
 unsigned long uml_nt_stack_grow_refused;
 
-int uml_nt_stack_grow(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
-		      unsigned long long addr, unsigned long long rsp,
-		      struct uml_nt_fault_plan *plan)
+/* One grow, two doors: the proximity decision above and the covered-page
+ * decision below must produce the SAME chunk, the same refusals and the same
+ * `plan` op — otherwise the two paths could disagree about what a stack is. */
+static int stack_grow_do(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
+			 unsigned long long addr,
+			 struct uml_nt_fault_plan *plan)
 {
 	unsigned long long start, committed = 0, off;
-	int d, i;
+	int i;
 
-	d = uml_nt_stack_want_grow(mm->stack_top, mm->stack_limit, addr,
-				   rsp, UML_NT_STACK_GROW_UNIT);
-	if (d == 0)
-		return 0;
-	if (d < 0) {
-		uml_nt_stack_grow_refused++;
-		plan->kill = 1;
-		plan->kill_why = 'k';
-		return -1;
-	}
 	/* the committed stack's current bottom (the VMA that contains
 	 * the top); 0 = none */
 	for (i = 0; i < mm->nvma; i++)
@@ -171,6 +164,60 @@ int uml_nt_stack_grow(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 		return -1;
 	}
 	return 1;
+}
+
+int uml_nt_stack_grow(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
+		      unsigned long long addr, unsigned long long rsp,
+		      struct uml_nt_fault_plan *plan)
+{
+	int d = uml_nt_stack_want_grow(mm->stack_top, mm->stack_limit, addr,
+				       rsp, UML_NT_STACK_GROW_UNIT);
+
+	if (d == 0)
+		return 0;
+	if (d < 0) {
+		uml_nt_stack_grow_refused++;
+		plan->kill = 1;
+		plan->kill_why = 'k';
+		return -1;
+	}
+	return stack_grow_do(mm, ph, addr, plan);
+}
+
+/* S488 (4): a fault INSIDE the stack VMA whose page is not committed is a stack
+ * fault even when the proximity rule refuses to call it one. Referee 487 left a
+ * 0xC00000FD with grow_refused=0, i.e. the grow path was never offered the
+ * fault at all.
+ *
+ * The three conditions below are what keep this from eating the M3.1 gate: the
+ * address must be inside the reservation, the VMA that covers it must be
+ * WRITABLE (that test's guard is PROT_NONE, so it still dies), and the page must
+ * be a hole in the phys table (not a COW/prot fault of a materialized page).
+ * Returns the same 1 / 0 / -1 as uml_nt_stack_grow. */
+int uml_nt_stack_grow_covered(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
+			      unsigned long long addr,
+			      struct uml_nt_fault_plan *plan)
+{
+	const struct uml_nt_vma *v;
+	long long off;
+
+	if (mm == 0 || ph == 0 || plan == 0)
+		return 0;
+	if (mm->stack_top == 0 || mm->stack_limit == 0 ||
+	    mm->stack_limit >= mm->stack_top)
+		return 0;
+	if (addr < mm->stack_limit || addr >= mm->stack_top)
+		return 0;
+	v = uml_nt_vma_find(mm, addr);
+	if (v == 0)
+		return 0;	/* no VMA: the ordinary path already grows it */
+	if (v->prot != UML_NT_PAGE_READWRITE &&
+	    v->prot != UML_NT_PAGE_EXECUTE_READWRITE)
+		return 0;	/* M3.1's PROT_NONE guard must stay a SIGSEGV */
+	off = uml_nt_vma_translate(mm, addr, 1);
+	if (off >= 0 && uml_nt_phys_block_check(ph, off, 1) == 0)
+		return 0;	/* the page IS committed: this is not a grow */
+	return stack_grow_do(mm, ph, addr, plan);
 }
 
 /* Shelley 168: the proactive grow. Called at ANSWER time, where the
