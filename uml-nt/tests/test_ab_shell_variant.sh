@@ -66,6 +66,13 @@ grep -q '\[sig-src\] sig=%d from=%d(%s)' "$P22" \
 	|| { echo "FAIL: [sig-src] does not carry the signal number"; exit 1; }
 grep -q 'sig == SIGTTIN || sig == SIGHUP' "$P22" \
 	|| { echo "FAIL: [sig-src] still only watches SIGTTIN"; exit 1; }
+# S503: the sentinel (SEND_SIG_PRIV/NOINFO/FORCED) must never be dereferenced —
+# a kernel SIGHUP arrives as (void *)1 and reading info->si_code there is a
+# NULL-page dereference inside __send_signal_locked ([shape] fault=1).
+grep -q 'infop > 2' "$P22" \
+	|| { echo "FAIL: [sig-src] dereferences a siginfo sentinel"; exit 1; }
+grep -q 'code=%d via=%pS' "$P22" \
+	|| { echo "FAIL: [sig-src] does not print the guarded code"; exit 1; }
 grep -q 'uml_nt_hup_from_pid = current->pid' "$P22" \
 	|| { echo "FAIL: the HUP sender is not recorded"; exit 1; }
 grep -q 'exit_code=0x%lx' "$S" || { echo "FAIL: [exit-why] has no exit_code"; exit 1; }

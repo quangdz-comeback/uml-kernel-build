@@ -115,6 +115,9 @@ jobs:
           # S502: the post-marker death verdict ([data-exec]) and the profile
           # bisect ([shell-exit]) that names the step.
           bash uml-nt/tests/test_post_marker_death.sh
+          # S503: name the host callee ([host-call] off=) and hunt the publisher
+          # ([host-ptr]) of the value the guest jumped to.
+          bash uml-nt/tests/test_host_call_origin.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -220,6 +223,7 @@ jobs:
             uml-nt/tests/test_wake_parked_reader.sh \
             uml-nt/tests/test_ab_shell_variant.sh \
             uml-nt/tests/test_post_marker_death.sh \
+            uml-nt/tests/test_host_call_origin.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

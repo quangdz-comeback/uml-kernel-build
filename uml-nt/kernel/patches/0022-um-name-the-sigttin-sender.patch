@@ -12,24 +12,29 @@ shell — and keeps the last one for [exit-why], so "the shell was killed" and
 in total; the record updates on every HUP regardless of the print budget.
 --- a/kernel/signal.c
 +++ b/kernel/signal.c
-@@ -1087,6 +1087,39 @@
+@@ -1087,6 +1087,44 @@
  	int ret = 0, result;
  
  	lockdep_assert_held(&t->sighand->siglock);
 +#ifdef CONFIG_OS_WINDOWS
-+	/* S501: the last HUP's sender, defined in arch/um/os-Windows/util.c. */
 +	extern int uml_nt_hup_from_pid;
 +	extern int uml_nt_hup_to_pid;
 +	extern char uml_nt_hup_from_comm[16];
 +
 +	/* S497: WHO sends SIGTTIN. S501: and SIGHUP — the signal that ends a
-+	 * session leader's shell, whose sender nobody could name. The sender is
-+	 * named by pid, comm, the pid_type of the queue it landed in, the siginfo
-+	 * code (a user-origin kill vs a kernel one) and the direct caller; the
-+	 * last HUP is also kept for [exit-why], so "the shell was killed" and
-+	 * "the shell decided" are different lines. Budgeted: under the siglock. */
++	 * session leader's shell, whose sender nobody could name. S503: and
++	 * `info` MAY NOT BE DEREFERENCED: at this point in the function it can
++	 * still be the sentinel SEND_SIG_PRIV/NOINFO/FORCED ((void *)0/1/2), and
++	 * a SIGHUP from the kernel (__tty_hangup -> kill_pgrp(..., priv=1))
++	 * arrives exactly that way — reading info->si_code there is a kernel
++	 * NULL-page dereference, measured as rip inside __send_signal_locked
++	 * ([shape] fault=1) on two referees of S503. A sentinel prints code=-1;
++	 * only a real siginfo is read. */
 +	if (sig == SIGTTIN || sig == SIGHUP) {
 +		static int sigsrc_n;
++		unsigned long infop = (unsigned long)info;
++		int code = (info != NULL && infop > 2) ?
++			(int)info->si_code : -1;
 +
 +		if (sig == SIGHUP) {
 +			uml_nt_hup_from_pid = current->pid;
@@ -44,7 +49,7 @@ in total; the record updates on every HUP regardless of the print budget.
 +			pr_info("[sig-src] sig=%d from=%d(%s) to=%d type=%d "
 +				"code=%d via=%pS\n",
 +				sig, current->pid, current->comm, t->pid,
-+				(int)type, (int)info->si_code,
++				(int)type, code,
 +				__builtin_return_address(0));
 +		}
 +	}

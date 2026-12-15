@@ -2467,6 +2467,50 @@ void userspace(struct uml_pt_regs *regs)
 							 * [tomb]/[tomb-sc]/[tomb-hop] (printed
 							 * just above) carry the syscalls and the
 							 * hop that led here. */
+							/* S503 (1): NAME THE HOST FUNCTION. 487/488/502
+							 * died at 0x7ff8c27bae67 / 0x7fffcda8ae67 /
+							 * 0x7ff9d7a0ae67 — same tail, different DLL
+							 * base: one function in one host module.
+							 * VirtualQueryEx on the STUB process names
+							 * the allocation base (the module) and the
+							 * offset, which is the number that is
+							 * stable across runs; the debug loader map
+							 * adds the base list when it exists. */
+							{
+								MEMORY_BASIC_INFORMATION mbi;
+								unsigned long long ib = 0;
+								unsigned long mtype = 0,
+									mprot = 0;
+								char hmod[64];
+
+								__builtin_memset(&mbi, 0,
+									sizeof(mbi));
+								if (nt->VirtualQueryEx != NULL &&
+								    c->proc != NULL &&
+								    nt->VirtualQueryEx(c->proc,
+									(void *)(unsigned long)
+									c->d->unowned_rip,
+									&mbi,
+									sizeof(mbi)) != 0) {
+									ib = (unsigned long long)
+										(unsigned long)
+										mbi.AllocationBase;
+									mtype = (unsigned long)mbi.Type;
+									mprot = (unsigned long)mbi.Protect;
+								}
+								uml_nt_host_mod(c->d->unowned_rip, hmod,
+										sizeof(hmod));
+								os_info("[host-call] rip=0x%llx "
+									"image_base=0x%llx off=0x%llx "
+									"type=%lu protect=0x%lx module=%s "
+									"symbol=%s\n",
+									c->d->unowned_rip, ib,
+									ib != 0 ? c->d->unowned_rip - ib : 0,
+									mtype, mprot, hmod,
+									ib != 0 ? "(resolve off in that image)" :
+									"(no image: query failed)");
+								uml_nt_host_mods_dump();
+							}
 							{
 								struct uml_nt_vma *dv =
 									c->mm != NULL ?
@@ -2512,6 +2556,149 @@ void userspace(struct uml_pt_regs *regs)
 										"parsed string was CALLED" :
 										"rip is in an executable "
 										"region (image or JIT)");
+							}
+							/* S503 (2): WHO PUT THE HOST POINTER THERE? A value
+							 * in the host image range got into memory the guest
+							 * uses as a jump target, so somebody PUBLISHED it.
+							 * Scan the two places that can: the guest stack runs
+							 * around rsp, and every structure the port hands the
+							 * guest (the stub block's published regs, the resume
+							 * target, the trampoline, the planted mcontext word,
+							 * the answer snapshot). Each hit is named by field
+							 * and offset, so "the port published it" and "the
+							 * guest built it" stop being the same guess. */
+							{
+								int hp = 0, hi2;
+								unsigned long long hv =
+									c->d->unowned_rip;
+
+								os_info("[host-ptr] value=0x%llx "
+									"looking in published state "
+									"and the stack runs\n", hv);
+#define HP(name, val) do { \
+	if ((unsigned long long)(val) == hv && hp < 12) { \
+		hp++; \
+		os_info("[host-ptr] found_in=%s at=field value=0x%llx\n", \
+			(name), (unsigned long long)(val)); \
+	} } while (0)
+								HP("d->regs.rip", c->d->regs.rip);
+								HP("d->regs.rax", c->d->regs.rax);
+								HP("d->regs.rcx", c->d->regs.rcx);
+								HP("d->regs.rdx", c->d->regs.rdx);
+								HP("d->regs.rbx", c->d->regs.rbx);
+								HP("d->regs.rsp", c->d->regs.rsp);
+								HP("d->regs.rbp", c->d->regs.rbp);
+								HP("d->regs.rsi", c->d->regs.rsi);
+								HP("d->regs.rdi", c->d->regs.rdi);
+								HP("d->regs.r8", c->d->regs.r8);
+								HP("d->regs.r9", c->d->regs.r9);
+								HP("d->resume_rip", c->d->resume_rip);
+								HP("d->tramp_va", c->d->tramp_va);
+								HP("c->exp_resume_rip",
+								   c->exp_resume_rip);
+								HP("c->res_trap_rip", c->res_trap_rip);
+								HP("c->mc_want", c->mc_want);
+								for (hi2 = 0; hi2 < 17; hi2++)
+									if (c->ans_regs[hi2] == hv &&
+									    hp < 12) {
+										hp++;
+										os_info("[host-ptr] "
+											"found_in=ans_regs[%d] "
+											"value=0x%llx\n", hi2,
+											hv);
+									}
+#undef HP
+								/* the guest stack: the run holding
+								 * rsp plus the one above it */
+								if (c->mm != NULL) {
+									unsigned long long rr =
+										c->d->unowned_rsp & ~(UML_NT_PHYS_RUN_SIZE - 1);
+									int ri3;
+
+									for (ri3 = 0; ri3 < 2; ri3++) {
+										unsigned long long base =
+											rr + (unsigned long long)ri3 *
+											UML_NT_PHYS_RUN_SIZE;
+										long long off3 =
+											uml_nt_vma_translate(c->mm, base, 1);
+										const unsigned long long *q;
+										unsigned long long i3;
+
+										if (off3 < 0)
+											continue;
+										q = (const unsigned long long *)
+											((char *)uml_boot.physmem_base +
+											 off3);
+										for (i3 = 0; i3 < UML_NT_PHYS_RUN_SIZE / 8; i3++) {
+											if (q[i3] < 0x7ff000000000ull ||
+											    q[i3] >= 0x800000000000ull)
+												continue;
+											if (hp >= 12)
+												break;
+											hp++;
+											os_info("[host-ptr] "
+												"found_in=guest-stack "
+												"at=0x%llx value=0x%llx "
+												"(run %d slot %llu, rsp %s)\n",
+												base + i3 * 8, q[i3],
+												ri3, i3,
+												(base + i3 * 8) >=
+												 c->d->unowned_rsp ?
+												"above" : "below");
+										}
+									}
+								}
+								os_info("[host-ptr] hits=%d %s\n", hp,
+									hp ? "" : "— nothing published "
+									"holds the value: it was built in "
+									"the guest (a computed/loaded "
+									"address), not handed over");
+							}
+							/* S502's bracket was on the wrong door: the
+							 * shell dies THROUGH this UNOWNED path, so the
+							 * profile bisect must print here — the same 32
+							 * ring entries, oldest first, plus the [ab] end
+							 * line, right under the death. */
+							if (uml_nt_exec_path_is_shell(
+								    uml_nt_exec_path_get())) {
+								unsigned nse =
+									c->sc_total < 32 ?
+									c->sc_total : 32;
+								unsigned si2;
+
+								os_info("[ab] end variant=%d "
+									"exec=\"%.32s\" read0=%u "
+									"prompt=%s (at the UNOWNED "
+									"death)\n", uml_nt_ab_get(),
+									uml_nt_exec_path_get(),
+									c->con_read_n,
+									uml_nt_con_prompt_seen() ?
+									"yes" : "no");
+								os_info("[shell-exit] pid %lu "
+									"total=%u last %u (oldest first, "
+									"at the UNOWNED death):\n",
+									(unsigned long)c->pid,
+									c->sc_total, nse);
+								for (si2 = 0; si2 < nse; si2++) {
+									unsigned slot =
+										(c->sc_ri + 200u - nse
+										 + si2) % 200u;
+
+									os_info("[shell-exit]   "
+										"nr=%llu a0=0x%llx "
+										"a1=0x%llx ret=%lld "
+										"rip=0x%llx\n",
+										(unsigned long long)
+										c->sc_ring[slot].nr,
+										(unsigned long long)
+										c->sc_ring[slot].a0,
+										(unsigned long long)
+										c->sc_ring[slot].a1,
+										(long long)
+										c->sc_ring[slot].ret,
+										(unsigned long long)
+										c->sc_ring[slot].rip);
+								}
 							}
 						}
 					}

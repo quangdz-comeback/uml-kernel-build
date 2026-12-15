@@ -487,6 +487,29 @@ void uml_nt_host_mod(unsigned long long va, char *out, int len)
 		snprintf(out, len, "UNKNOWN-HOST-MODULE (mods=%d)", dbg_nmods);
 }
 
+/* S503: the module bases we know (only a debugger run fills them) — printed
+ * next to [host-call] so an offline reader can match base against a DLL list
+ * even when the symbol server is not attached. */
+void uml_nt_host_mods_dump(void)
+{
+	char line[192];
+	int i, off = 0;
+
+	line[0] = 0;
+	for (i = 0; i < dbg_nmods && i < 8; i++) {
+		int w = snprintf(line + off, sizeof(line) - (size_t)off,
+				 "%s0x%llx", i ? "," : "",
+				 dbg_mods[i]);
+
+		if (w <= 0 || off + w >= (int)sizeof(line))
+			break;
+		off += w;
+	}
+	os_info("[host-call] mods=%d [%s]%s\n", dbg_nmods,
+		dbg_nmods ? line : "none",
+		dbg_nmods ? "" : " (debugger off: bases unknown, use off=)");
+}
+
 static void dbg_mod_name(unsigned long long addr, char *out, int len)
 {
 	unsigned long long best = 0;

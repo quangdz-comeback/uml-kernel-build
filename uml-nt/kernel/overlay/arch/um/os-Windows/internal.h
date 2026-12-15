@@ -55,6 +55,9 @@ int uml_nt_ab_get(void);
 const char *uml_nt_exec_path_get(void);
 int uml_nt_con_prompt_seen(void);
 
+/* S503: the host module bases the debug loader saw (empty without uml_nt_dbg). */
+void uml_nt_host_mods_dump(void);
+
 /* S501 (A3): the last SIGHUP's sender, recorded by [sig-src] in kernel/signal.c
  * (patch 0022) so [exit-why] can say who ended the shell. */
 extern int uml_nt_hup_from_pid;
