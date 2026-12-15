@@ -3680,7 +3680,18 @@ static LONG CALLBACK veh_handler_body(EXCEPTION_POINTERS *ep)
 		base = *(unsigned long long *)(teb + 0x08);
 		lim = *(unsigned long long *)(teb + 0x10);
 		if (base != 0 && lim != 0 && lim < base) {
-			int ok = rsp >= lim && rsp < base;
+			/* The handler's body runs on the VEH dispatch buffer, not on
+			 * the thread's own stack (veh_model: veh_switch_call swaps to
+			 * veh_stk for the duration) — both are legitimate places for
+			 * this rsp to be. Anything else is the 489 shape. */
+			int in_tib = rsp >= lim && rsp < base;
+			int in_veh = veh_stk.size != 0 &&
+				     rsp >= veh_stk.buf &&
+				     rsp < veh_stk.buf + veh_stk.size;
+			int ok = in_tib || in_veh;
+			unsigned long long lo = in_veh ? veh_stk.buf : lim;
+			unsigned long long hi = in_veh ?
+				veh_stk.buf + veh_stk.size : base;
 
 			d->body_sp_ok = ok ? 1u : 0u;
 			d->body_sp_rsp = rsp;
@@ -3693,10 +3704,15 @@ static LONG CALLBACK veh_handler_body(EXCEPTION_POINTERS *ep)
 				if (d->body_sp_bad <= 8)
 					STUB_DIAG(rb, "[body-sp-check] ok=0 "
 						  "rsp=0x%llx base=0x%llx "
-						  "limit=0x%llx bad=%u tick=%llu "
-						  "— NOT resuming the guest from a "
-						  "stack we cannot name\n",
-						  rsp, base, lim, d->body_sp_bad,
+						  "limit=0x%llx veh=[0x%llx,0x%llx) "
+						  "bad=%u tick=%llu — NOT resuming "
+						  "the guest from a stack we cannot "
+						  "name\n",
+						  rsp, base, lim,
+						  (unsigned long long)veh_stk.buf,
+						  (unsigned long long)(veh_stk.buf +
+								       veh_stk.size),
+						  d->body_sp_bad,
 						  d->stub_sp_tick);
 				/* do NOT resume the guest: a resumption from a stack
 				 * that is not this thread's cannot be caught by any
@@ -3711,9 +3727,10 @@ static LONG CALLBACK veh_handler_body(EXCEPTION_POINTERS *ep)
 
 				body_sp_budget--;
 				STUB_DIAG(rb, "[body-sp-check] ok=%d rsp=0x%llx "
-					  "base=0x%llx limit=0x%llx tick=%llu\n",
-					  ok, rsp, base, lim,
-					  d->stub_sp_tick);
+					  "base=0x%llx limit=0x%llx "
+					  "win=[0x%llx,0x%llx) veh=%d tick=%llu\n",
+					  ok, rsp, base, lim, lo, hi,
+					  in_veh, d->stub_sp_tick);
 			}
 		}
 	}

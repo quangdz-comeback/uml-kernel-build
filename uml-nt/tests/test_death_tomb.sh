@@ -57,7 +57,7 @@ grep -q 'd->stub_sp_tick++' "$ST" \
 # (3) the handler's own stack check, on the resume path, loud and not resuming
 CHK=$(awk '/S490 \(3\): after the guest context is recorded/,/ExitProcess\(0x90\)/' "$ST")
 [ -n "$CHK" ] || { echo "FAIL: no [body-sp-check]"; exit 1; }
-for want in 'gs:0x30' 'base' 'lim' 'rsp >= lim && rsp < base'; do
+for want in 'gs:0x30' 'base' 'lim' 'rsp >= lim && rsp < base' 'veh_stk.size'; do
 	case "$CHK" in
 	*"$want"*) ;;
 	*) echo "FAIL: the check ignores $want"; exit 1 ;;
