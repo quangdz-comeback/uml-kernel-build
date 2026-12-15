@@ -85,6 +85,8 @@ jobs:
           # S492: the wall is wait4 with no child — witness the wait, the tree
           # and the fork window that opens at the arm point.
           bash uml-nt/tests/test_wait4_child.sh
+          # S493: -ERESTARTSYS must never reach user space (the 492 wait4 loop).
+          bash uml-nt/tests/test_erestartsys.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -181,7 +183,7 @@ jobs:
             uml-nt/tests/test_stack_boundary_grow.sh \
             uml-nt/tests/test_veh_host_stack.sh \
             uml-nt/tests/test_death_tomb.sh uml-nt/tests/test_dump_and_thread.sh \
-            uml-nt/tests/test_wait4_child.sh \
+            uml-nt/tests/test_wait4_child.sh uml-nt/tests/test_erestartsys.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

@@ -12508,6 +12508,11 @@ void uml_nt_exec_path_set(const char *path)
 			uml_nt_console_gate.stage = 3;
 			uml_nt_console_gate.last_armed_stage = 3;
 			os_info("[feed-stage] to=3 anchor=exec-bash autologin\n");
+			/* S493 (4): the fork window opens HERE, not only at the arm
+			 * point — 492 showed the child of bash is born before the
+			 * marker is delivered, so a window that opens at the arm
+			 * misses exactly the fork it was built to see. */
+			uml_nt_fork_watch_open();
 		}
 	}
 }

@@ -55,6 +55,7 @@ static inline int uml_nt_heavy_on(void)
 #include <fillrehome_model.h>
 #include <ttymodel.h>
 #include <feedgate.h>
+#include "erestart_model.h"
 /* S486: the feed gate's stage lives in console.c, and the exec path is where it
  * moves to 3 — sys_execve is the only site that knows the conn that did it. */
 extern struct uml_nt_feed_gate uml_nt_console_gate;
@@ -80,6 +81,7 @@ extern int syscall_table_size;
 #define SC_ECHILD  10
 #define SC_ENOTTY  25
 #define SC_EACCES  13
+#define SC_EINTR   4
 
 #define SC_RET(e) ((unsigned long long)-(long long)(e))
 
@@ -159,6 +161,69 @@ static unsigned long long sys_vfs(unsigned long long nr,
 		return SC_RET(SC_ENOSYS);
 	return (unsigned long long)sys_call_table[nr](a[0], a[1], a[2],
 						      a[3], a[4], a[5]);
+}
+
+/* S493: THE RETURN PATH. -ERESTARTSYS (-512) is a request to the architecture,
+ * not an errno: Linux's handle_syscall restarts the call or turns it into
+ * -EINTR before user space can see it. This port calls sys_call_table[]
+ * directly, so that job had no owner — and 492's [wait4] caught the result:
+ * bash polled wait4(-1, NULL, 0, 0) with a live child and read -512 in a loop
+ * (eight identical tomb rounds).
+ *
+ * Every syscall in the dispatch goes through here. The decision itself is the
+ * pure model in erestart_model.h (a host test pins it); this only carries it
+ * out: a pending signal with a handler means -EINTR so the guest runs it,
+ * otherwise the syscall is re-issued — bounded, and the hatch is -EINTR, never
+ * -512. */
+static unsigned long long call_vfs(struct uml_nt_stub_conn *c,
+				   unsigned long long nr,
+				   const unsigned long long *a)
+{
+	unsigned long long ret;
+	int restarts = 0;
+
+	for (;;) {
+		long long r;
+		int pending = 0, handled = 0, sig = 0;
+		static int restart_n;	/* S493: [restart] budget */
+
+		ret = sys_vfs(nr, a);
+		if ((long long)ret != (long long)UML_NT_ERESTART)
+			return ret;
+		if (current != NULL) {
+			int i;
+
+			pending = signal_pending(current) ? 1 : 0;
+			for (i = 1; i <= _NSIG && sig == 0; i++)
+				if (sigismember(&current->pending.signal, i))
+					sig = i;
+			if (sig > 0 && current->sighand != NULL) {
+				struct k_sigaction *ka =
+					&current->sighand->action[sig - 1];
+
+				handled = (ka->sa.sa_handler != SIG_DFL &&
+					   ka->sa.sa_handler != SIG_IGN) ? 1 : 0;
+			}
+		}
+		r = uml_nt_restart_action((long long)ret, pending, handled,
+					  restarts, 4);
+		if (restart_n < 16) {
+			restart_n++;
+			os_info("[restart] pid=%d nr=%llu ret=%lld sig=%d "
+				"handler=%d action=%d restarts=%d\n",
+				(int)c->pid, nr, (long long)ret, sig, handled,
+				(int)r, restarts);
+		}
+		if (r == UML_NT_RESTART_PASS)
+			return ret;	/* not -ERESTARTSYS: nothing to do */
+		if (r == UML_NT_RESTART_EINTR)
+			return SC_RET(SC_EINTR);
+		if (r == UML_NT_RESTART_AGAIN) {
+			restarts++;
+			continue;	/* re-issue the syscall */
+		}
+		return SC_RET(SC_EINTR);	/* unreachable: the hatch */
+	}
 }
 
 static unsigned linux_prot_to_nt(u32 lprot)
@@ -2635,7 +2700,7 @@ static unsigned long long sys_fork_real(struct uml_nt_stub_conn *c,
 		"r15=0x%llx\n", nr, REGS_IP(pr->gp), rbx, rbp, r12, r13,
 		r14, r15);
 	uml_nt_fork_arm(c, d->regs.rsp);
-	ret = sys_vfs(nr, a); /* generic fork/clone → copy_process */
+	ret = call_vfs(c, nr, a); /* generic fork/clone → copy_process */
 	uml_nt_fork_disarm();
 	uml_nt_fork_note(c, (long long)ret, c->exec_path);	/* S492 (3) */
 	if (REGS_BX(pr->gp) != rbx || REGS_BP(pr->gp) != rbp ||
@@ -4535,7 +4600,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 			 * the heap window logs with tag=exit. */
 			uml_nt_deadwrite_arm(current ? current->pid : 0,
 					     "exit");
-			sys_vfs(nr, a);
+			call_vfs(c, nr, a);
 			goto out;
 		}
 		s->halt = 1;
@@ -4611,7 +4676,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		  * the fatal text as fd-2 writev before it mmaps
 		  * __abort_msg and aborts — signature-gated, silent
 		  * for every normal console writev. */
-		ret = sys_vfs(nr, a);
+		ret = call_vfs(c, nr, a);
 		/* S52: the close records were read as a damaged fd table; the loop
 		 * could equally be open→read→close. Both halves are named now, with
 		 * the path for the open, so the pair is visible. */
@@ -4684,7 +4749,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		os_info("[arm-fds] nr=%llu a0=%#llx a1=%#llx\n",
 			nr, a[0], a[1]);
 	}
-		ret = sys_vfs(nr, a);
+		ret = call_vfs(c, nr, a);
 		break;
 	case 77: /* ftruncate */
 	case 74: /* fsync */
@@ -4824,7 +4889,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 	case 432: /* fsmount */
 	case 433: /* fspick */
 	case 442: /* mount_setattr */
-		ret = sys_vfs(nr, a);
+		ret = call_vfs(c, nr, a);
 		break;
 	case 1: /* write — fds 1/2 on console tty ride the console
 		  * hand-path (probe conns have no files_struct; the
@@ -4833,7 +4898,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		  * on fd 0), or fds 1/2 redirected to pipes, sockets,
 		  * regular files, or /dev/null ride the REAL VFS. */
 		if (a[0] > 2 || (c->task_backed && a[0] == 0)) {
-			ret = sys_vfs(nr, a);
+			ret = call_vfs(c, nr, a);
 		} else if (c->task_backed) {
 			struct fd f = fdget((unsigned int)a[0]);
 			int use_vfs = 0;
@@ -4848,7 +4913,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 					use_vfs = 1;
 			}
 			fdput(f);
-			ret = use_vfs ? sys_vfs(nr, a) : sys_write(c, a);
+			ret = use_vfs ? call_vfs(c, nr, a) : sys_write(c, a);
 		} else {
 			ret = sys_write(c, a);
 		}
@@ -4879,7 +4944,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		  * signal_check (interrupt_end → do_signal). POC
 		  * conns keep the ack-only answer. */
 		if (c->task_backed) {
-			ret = sys_vfs(nr, a);
+			ret = call_vfs(c, nr, a);
 			break;
 		}
 		ret = 0;
@@ -4891,7 +4956,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		  * delivery machinery consults. POC conns keep the
 		  * ack (bench markers M4.1). */
 		if (c->task_backed) {
-			ret = sys_vfs(nr, a);
+			ret = call_vfs(c, nr, a);
 			break;
 		}
 		ret = sys_sigprocmask(c, a);
@@ -4906,7 +4971,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		  * (no rip+2/rax=retval syscall resume over it). */
 		if (c->task_backed) {
 			uml_nt_sync_trap_regs(&current_pt_regs()->regs, d);
-			ret = sys_vfs(nr, a);
+			ret = call_vfs(c, nr, a);
 			/* M5.4 c3 (map 056): zero the DEAD frame. Upstream
 			 * leaves the bytes too, but nothing may READ them:
 			 * below-rsp is dead by the ABI. Here the residue
@@ -5017,7 +5082,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 				break;
 			}
 		}
-		ret = sys_vfs(nr, a);
+		ret = call_vfs(c, nr, a);
 		if (!ioctl_once) {
 			ioctl_once = 1;
 			os_info("[syscall] ioctl(0x%llx) -> %lld (done)\n",
@@ -5036,7 +5101,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		break;
 	case 110: /* getppid */
 		if (c->task_backed) {
-			ret = sys_vfs(nr, a);
+			ret = call_vfs(c, nr, a);
 			break;
 		}
 		ret = c->ppid;
@@ -5046,7 +5111,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 	case 107: /* geteuid */
 	case 108: /* getegid */
 		if (c->task_backed) {
-			ret = sys_vfs(nr, a);
+			ret = call_vfs(c, nr, a);
 			break;
 		}
 		ret = 0;
@@ -5063,7 +5128,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 	case 32: /* dup */
 	case 33: /* dup2 — xmove_fd (ping's socket setup) */
 	case 292: /* dup3 */
-		ret = sys_vfs(nr, a);
+		ret = call_vfs(c, nr, a);
 		break;
 	case 58: /* vfork — busybox's run_script (udhcpc's lease script).
 		  * The per-stub model has no shared-mm vfork (the generic
@@ -5119,7 +5184,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 			 * child's stack (its userspace() loop serves its
 			 * conn) while the parent waits. The POC hook
 			 * below only serves the probe conns (no task). */
-			ret = sys_vfs(nr, a);
+			ret = call_vfs(c, nr, a);
 			uml_nt_wait4_note(c, a, (long long)ret);	/* S492 */
 			break;
 		}
@@ -5172,7 +5237,7 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		   * cmd=47 EINVALs). POC conns keep the hand-rolled
 		   * answer. */
 		if (c->task_backed) {
-			ret = sys_vfs(nr, a);
+			ret = call_vfs(c, nr, a);
 			break;
 		}
 		ret = sys_prctl(c, a);
