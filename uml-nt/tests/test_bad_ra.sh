@@ -39,6 +39,12 @@ grep -q '"host-is-tramp"' "$P" || { echo "FAIL: host-is-tramp missing"; exit 1; 
 grep -q '"host-not-tramp"' "$P" || { echo "FAIL: host-not-tramp missing"; exit 1; }
 grep -q 'v9 == c->d->tramp_va' "$P" \
 	|| { echo "FAIL: the verdict is not decided by the trampoline VA"; exit 1; }
+# S509b: a small integer / ASCII is NOT a host return address
+grep -q '"not-an-address"' "$P" \
+	|| { echo "FAIL: non-address values are still called host pointers"; exit 1; }
+if ! grep -A6 'vd = (v9 == c->d->tramp_va)' "$P" | grep -q '0x7ff000000000ull'; then
+	echo "FAIL: the host verdict is not gated on the host range"; exit 1
+fi
 
 # ---- 3. the walk: up from rsp, guest words skipped, bounded ------------
 # the assignment is wrapped over two source lines

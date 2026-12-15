@@ -2718,9 +2718,23 @@ void userspace(struct uml_pt_regs *regs)
 												    v9) != NULL)
 											continue; /* guest-ok: a
 												   guest address */
+										/* S509b: "outside every
+										 * VMA" is NOT the same as
+										 * "a host pointer" — the
+										 * first referee run printed
+										 * 0x13, 0x20 and ASCII as
+										 * host-not-tramp. Only the
+										 * host image range gets a
+										 * host verdict; anything
+										 * else that is not guest
+										 * memory is simply not an
+										 * address. */
 										vd = (v9 == c->d->tramp_va) ?
 											"host-is-tramp" :
-											"host-not-tramp";
+											(v9 >= 0x7ff000000000ull &&
+											 v9 < 0x800000000000ull) ?
+											"host-not-tramp" :
+											"not-an-address";
 										shown_ra++;
 										os_info("[bad-ra] at=0x%llx "
 											"value=0x%llx "
