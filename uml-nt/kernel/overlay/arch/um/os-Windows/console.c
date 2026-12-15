@@ -60,6 +60,13 @@
 #include "internal.h"
 #include <feedgate.h>
 #include <threadrole.h>
+#include <conwake_model.h>	/* S500: (port, itty) reader identity */
+
+/* S500: defined below with the rest of the reader bookkeeping, used by the
+ * marker insert above them. */
+int uml_nt_console_parked_port(void);
+unsigned long long uml_nt_console_parked_itty(void);
+void uml_nt_console_mk_targets(const char *tag, int port);
 
 struct uml_nt_feed_gate uml_nt_console_gate;
 
@@ -216,6 +223,11 @@ void uml_nt_con_diag_summary(void)
 }
 
 /* ---- tty driver -------------------------------------------------------- */
+/* S500: the parked-reader table, keyed by (port, itty) — see conwake_model.h.
+ * An insert wakes the readers parked on THAT tty; a port index alone outlives
+ * the tty opened on it. */
+static struct uml_nt_con_readers g_readers;
+
 static struct tty_driver *g_driver;
 /* S499 (2): the console file's f_op, captured at the first open. Comparing a
  * file's f_op against this turns "fd 0 IS the console" into a measurement
@@ -474,7 +486,7 @@ int uml_nt_console_deliver_marker_now(int pid)
 	int port;
 	unsigned k;
 	unsigned inserted = 0, ports = 0;
-	int pi;
+	int pi, lo = 0, hi = (int)(sizeof(g_port) / sizeof(g_port[0])) - 1;
 
 	/* S481: nothing may be delivered before the marker is armed for a pid.
 	 * The 479 branch ran with g_mk_pid == 0 and handed the marker to the first
@@ -495,7 +507,37 @@ int uml_nt_console_deliver_marker_now(int pid)
 	 * the same statement as "the reader got the marker". A console line
 	 * handed to the minor nobody reads is a line not delivered; on the minor
 	 * the reader holds it is exactly one line. */
-	for (pi = 0; pi < (int)(sizeof(g_port) / sizeof(g_port[0])); pi++) {
+	/* S500 (4): the marker belongs to the tty a PARKED reader holds. "Every
+	 * open port" was 498's guess: 499 measured a shell parked on fd 0 while
+	 * the marker went to two ports' *current* tty_structs — a port index
+	 * outlives the tty opened on it, and a reader holding the old one never
+	 * sees a byte of it. */
+	uml_nt_console_mk_targets("marker", nt_con_pick_port());
+	{
+		int pp = uml_nt_console_parked_port();
+		unsigned long long pit = uml_nt_console_parked_itty();
+
+		if (pp >= 0) {
+			struct tty_struct *t = READ_ONCE(g_port[pp].itty);
+
+			os_info("[mk-targets] target port=%d parked_itty="
+				"%llx cur_itty=%llx %s\n", pp, pit,
+				(unsigned long long)(unsigned long)(t ?
+					(void *)t : NULL),
+				(t != NULL && (unsigned long long)
+				 (unsigned long)t == pit) ?
+				"SAME tty — the reader will see it" :
+				"DIFFERENT tty — the reader holds a tty this "
+				"port no longer carries");
+			/* ONE target: the port the parked reader waits on. A
+			 * marker handed to a tty nobody reads is not a
+			 * delivery (498 inserted into both and the shell,
+			 * parked on the other one, never saw a byte). */
+			lo = pp;
+			hi = pp;
+		}
+	}
+	for (pi = lo; pi <= hi; pi++) {
 		struct tty_struct *t = READ_ONCE(g_port[pi].itty);
 
 		if (t == NULL)
@@ -772,6 +814,124 @@ void *uml_nt_console_port_itty(int port)
 int uml_nt_console_feed_port(void)
 {
 	return g_feed_dport;
+}
+
+/* S500: the tty a console file really holds. tty_io keeps
+ * `struct tty_file_private { struct tty_struct *tty; ... }` in
+ * file->private_data and its first member is the tty — the same read tty_io's
+ * own file_tty() does. Only called for a file whose f_op IS the console's, so
+ * private_data is known to be that struct. */
+static struct tty_struct *con_file_tty(struct file *f)
+{
+	if (f == NULL || f->private_data == NULL || g_con_fops == NULL ||
+	    f->f_op != g_con_fops)
+		return NULL;
+	return *(struct tty_struct **)f->private_data;
+}
+
+/* S500 (1): a console read is about to wait. Name it with the identity the
+ * wake must use: (port, itty). */
+int uml_nt_console_park_enter(int pid, int fd, int req)
+{
+	static int bail_n;
+	struct file *f = fget_raw((unsigned int)fd);
+	struct tty_struct *tty = con_file_tty(f);
+	struct tty_struct *ctty = (current != NULL && current->signal != NULL) ?
+		READ_ONCE(current->signal->tty) : NULL;
+	int port = -1, i;
+
+	if (tty == NULL && bail_n < 8) {
+		/* S500: a park the instrument cannot SEE is worse than no
+		 * instrument — the marker's target list then says "none" while
+		 * a reader is plainly waiting. Name the bail reason, and take
+		 * the controlling tty as the identity when the file route
+		 * fails (a console reader is the session's tty by
+		 * definition). */
+		bail_n++;
+		os_info("[rd-park] pid=%d fd=%d BAIL reason=%s f=%d priv=%d "
+			"fop_match=%d g_con_fops=%d — falling back to the "
+			"controlling tty\n", pid, fd,
+			f == NULL ? "fget" :
+			     (g_con_fops == NULL ? "no-console-fops" :
+			      (f->f_op != g_con_fops ? "fop-mismatch" :
+			       "private-data-null")),
+			f != NULL, (f != NULL && f->private_data != NULL),
+			f != NULL && g_con_fops != NULL && f->f_op == g_con_fops,
+			g_con_fops != NULL);
+		tty = ctty;
+	}
+	if (tty != NULL)
+		for (i = 0; i < (int)(sizeof(g_port) / sizeof(g_port[0])); i++)
+			if (READ_ONCE(g_port[i].itty) == tty)
+				port = i;
+	if (f != NULL)
+		fput(f);
+	if (tty == NULL)
+		return -1;	/* not a console file: nothing to park on */
+	(void)uml_nt_con_park(&g_readers, pid, fd, port,
+			      (unsigned long long)(unsigned long)tty, req);
+	os_info("[rd-park] pid=%d fd=%d port=%d itty=%llx req=%d%s\n",
+		pid, fd, port, (unsigned long long)(unsigned long)tty, req,
+		port < 0 ? " (tty is not on a known port)" : "");
+	return port;
+}
+
+/* ... and it returned. why: data (bytes>=0) or error. */
+void uml_nt_console_park_leave(int pid, int port, long long ret)
+{
+	int n = uml_nt_con_unpark(&g_readers, pid);
+
+	os_info("[rd-wake] pid=%d port=%d why=%s bytes=%lld left=%d\n",
+		pid, port, ret >= 0 ? "data" : "error", ret, n);
+}
+
+/* S500 (2): at the moment the marker goes into a queue — who is waiting on the
+ * ports it is being handed to. */
+void uml_nt_console_mk_targets(const char *tag, int port)
+{
+	char list[192];
+	int i, shown = 0, off = 0;
+
+	list[0] = 0;
+	for (i = 0; i < UML_NT_CON_READERS_MAX; i++) {
+		int w;
+
+		if (!g_readers.r[i].used)
+			continue;
+		w = snprintf(list + off, sizeof(list) - (size_t)off,
+			     "%s%d(fd=%d,port=%d,req=%d)", shown ? "," : "",
+			     g_readers.r[i].pid, g_readers.r[i].fd,
+			     g_readers.r[i].port, g_readers.r[i].req);
+		if (w <= 0 || off + w >= (int)sizeof(list))
+			break;
+		off += w;
+		shown++;
+	}
+	os_info("[mk-targets] %s port=%d parked=[%s] overflow=%d n=%d\n",
+		tag, port, shown ? list : "none", g_readers.overflow, shown);
+}
+
+/* S500 (4): if a reader is parked, the marker belongs to the tty THAT reader
+ * holds. Returns the port to insert into, or -1 when nobody is parked (the
+ * caller then falls back to every open port). */
+int uml_nt_console_parked_port(void)
+{
+	return uml_nt_con_first_parked_port(&g_readers);
+}
+
+unsigned long long uml_nt_console_parked_itty(void)
+{
+	int i;
+
+	for (i = 0; i < UML_NT_CON_READERS_MAX; i++)
+		if (g_readers.r[i].used)
+			return g_readers.r[i].itty;
+	return 0;
+}
+
+int uml_nt_console_parked_on(int port, unsigned long long itty)
+{
+	return uml_nt_con_parked_on(&g_readers, port, itty);
 }
 
 /* S498: what the console tty a reader is on looks like right now. A console

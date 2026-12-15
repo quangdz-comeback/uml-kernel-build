@@ -41,6 +41,13 @@ void uml_nt_console_tty_state(int port, int *count, int *hunged, int *hupping);
 /* S499 (2): the fd 0/1/2 identity at exec time — console / tty-other / null /
  * file / closed (the 498 question: the shell never read fd 0). */
 void uml_nt_console_note_exec_fds(int pid);
+
+/* S500: (port, itty) reader identity — a console read parks, says where, and
+ * says when it is woken. The marker is then handed to the tty the PARKED
+ * READER holds, not to "every open port". */
+int uml_nt_console_park_enter(int pid, int fd, int req);
+void uml_nt_console_park_leave(int pid, int port, long long ret);
+int uml_nt_console_parked_on(int port, unsigned long long itty);
 void uml_nt_console_deliver_marker(int pid);
 void *uml_nt_console_port_itty(int port);
 int uml_nt_console_flush_port(int dport);

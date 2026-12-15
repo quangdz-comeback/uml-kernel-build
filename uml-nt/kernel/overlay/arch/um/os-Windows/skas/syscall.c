@@ -4642,6 +4642,11 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 	/* S466: before the read is served, remember what the destination buffer
 	 * held. Reads go through the real tty path, so comparing this with the
 	 * post-read dump is the only way to know whether the copy ran. */
+	/* S500: the console read's park identity, filled just before the VFS
+	 * call and consumed just after it. */
+	int i_console_read = 0;
+	int i_console_port = -1;
+
 	if (nr == 0 && s->args[0] <= 2 && s->args[1] != 0) {
 		long rb_off = uml_nt_vma_translate(c->mm, s->args[1], 8);
 
@@ -4868,7 +4873,26 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 		  * the fatal text as fd-2 writev before it mmaps
 		  * __abort_msg and aborts — signature-gated, silent
 		  * for every normal console writev. */
+		/* S500 (1): THE PARK/WAKE PAIR, for a console read of the login
+		 * chain. "The read parked" and "the read was woken" are two
+		 * events; the 497/498 logs only had the first, so "no
+		 * completion" was indistinguishable from "the instrument never
+		 * ran". Both are printed here, budgeted, and the park carries the
+		 * (port, itty) identity the wake must use. */
+		i_console_read = 0;
+		if (nr == 0 && (uml_nt_conn_is_login(c) || c->chain_login)) {
+			int crport = uml_nt_console_park_enter((int)c->pid,
+					(int)a[0], (int)a[2]);
+
+			if (crport >= 0) {
+				i_console_read = 1;
+				i_console_port = crport;
+			}
+		}
 		ret = call_vfs(c, nr, a);
+		if (i_console_read)
+			uml_nt_console_park_leave((int)c->pid, i_console_port,
+						  (long long)ret);
 		/* S52: the close records were read as a damaged fd table; the loop
 		 * could equally be open→read→close. Both halves are named now, with
 		 * the path for the open, so the pair is visible. */
