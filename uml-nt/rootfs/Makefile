@@ -110,11 +110,30 @@ staging/bin/sysbench: ../guest/sysbench.elf
 	@mkdir -p staging/bin
 	cp $< $@
 
-build/busybox-$(BUSYBOX_VER)/busybox:
+# S485: busybox.net is unreachable from GitHub's runners for minutes at a time
+# (curl: (28) after ~130 s, twice in a row), which reddened the whole unit job
+# before a single test ran. The Launchpad source file is the SAME tarball — the
+# sha256 below is what says so — so the download tries each URL and only the
+# checksum decides. Bounded: a black-holed host costs 20 s to connect, not 130.
+BUSYBOX_DEB_REV := 6ubuntu3
+BUSYBOX_URLS := \
+	https://busybox.net/downloads/busybox-$(BUSYBOX_VER).tar.bz2 \
+	https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/busybox/1:$(BUSYBOX_VER)-$(BUSYBOX_DEB_REV)/busybox_$(BUSYBOX_VER).orig.tar.bz2
+
+build/$(BUSYBOX_VER).tar.bz2:
 	@mkdir -p build
-	curl -sSL -o build/$(BUSYBOX_VER).tar.bz2 \
-		https://busybox.net/downloads/busybox-$(BUSYBOX_VER).tar.bz2
-	echo "$(BUSYBOX_SHA)  build/$(BUSYBOX_VER).tar.bz2" | sha256sum -c
+	@set -e; got=0; \
+	for u in $(BUSYBOX_URLS); do \
+		echo "fetch $$u"; \
+		if curl -fsSL --connect-timeout 20 --max-time 240 -o $@ "$$u"; then \
+			got=1; break; \
+		fi; \
+		echo "  failed, next"; \
+	done; \
+	[ "$$got" -eq 1 ] || { echo "busybox: every URL failed" >&2; exit 1; }
+	echo "$(BUSYBOX_SHA)  $@" | sha256sum -c
+
+build/busybox-$(BUSYBOX_VER)/busybox: build/$(BUSYBOX_VER).tar.bz2
 	tar -xjf build/$(BUSYBOX_VER).tar.bz2 -C build
 	make -C build/busybox-$(BUSYBOX_VER) allnoconfig >/dev/null
 	sed -i -e 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
