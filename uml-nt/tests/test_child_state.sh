@@ -26,7 +26,11 @@ awk '/^static void uml_nt_child_state/,/^}/' "$K" | grep -q 'nt_conn' \
 awk '/^static void uml_nt_child_state/,/^}/' "$K" | grep -q 'conn=%d' \
 	|| { echo "FAIL: a conn-less child would look like a normal one"; exit 1; }
 # every 500 waits, bounded
-grep -q 'g_wait4_total % 500' "$K" || { echo "FAIL: not every 500 rounds"; exit 1; }
+# S495: per-conn cadence — the global total never reached 500 in 494 (census=0)
+grep -q 'c->wait4_conn % 500' "$K" || { echo "FAIL: not every 500 round OF THIS conn"; exit 1; }
+if grep -q 'g_wait4_total % 500' "$K"; then
+	echo "FAIL: the global total is still the cadence"; exit 1
+fi
 grep -q 'child_dump_n < 16' "$K" || { echo "FAIL: the census is unbounded"; exit 1; }
 # and a verdict when the tree says there is no child at all
 grep -q 'verdict=no_child rounds=0' "$K" || { echo "FAIL: no verdict"; exit 1; }

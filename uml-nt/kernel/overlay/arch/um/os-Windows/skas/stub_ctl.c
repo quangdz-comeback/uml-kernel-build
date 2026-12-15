@@ -12685,11 +12685,11 @@ static void uml_nt_child_state(struct uml_nt_stub_conn *c, unsigned pid)
 			n++;
 			os_info("[child-state] pid=%d state=%c conn=%d "
 				"parked=%d last_nr=%ld rounds=%llu ppid=%d "
-				"cmd=%s\n", (int)p->pid,
+				"child_rounds=%llu cmd=%s\n", (int)p->pid,
 				task_state_to_char(p),
 				pc != NULL ? (int)pc->pid : -1, parked,
 				last_nr, rounds, (int)p->real_parent->pid,
-				p->comm);
+				rounds, p->comm);
 		}
 	}
 	if (n == 0)
@@ -12726,9 +12726,19 @@ void uml_nt_wait4_note(struct uml_nt_stub_conn *c, const unsigned long long *a,
 			(unsigned long long)a[1], ret, children, zombies,
 			g_wait4_total, (int)c->task_backed, (int)pid);
 	}
-	/* S494 (2): every 500 waits of this conn, say whether the child it is
-	 * waiting for ever ran (cap 16 dumps). */
-	if ((g_wait4_total % 500) == 0) {
+	/* S495 (3): count PER CONN — the global total never reached 500 while a
+	 * conn sat in the loop (494 printed zero [child-state] lines for exactly
+	 * that reason). The first sight of a live child is an event; after that,
+	 * every 500 waits of THIS conn. */
+	c->wait4_conn++;
+	if (children >= 1 && zombies == 0 && c->wait4_conn == 1) {
+		static int first_n;
+
+		if (first_n < 16) {
+			first_n++;
+			uml_nt_child_state(c, pid);
+		}
+	} else if ((c->wait4_conn % 500) == 0) {
 		static int child_dump_n;
 
 		if (child_dump_n < 16) {

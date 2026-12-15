@@ -316,6 +316,7 @@ struct uml_nt_stub_conn {
 	unsigned int arm_eval_n;	/* S485: [arm-eval] records (first 16) */
 	unsigned int arm_eval_hi_n;	/* S486: [arm-eval] at stage >= 2 (64) */
 	unsigned int wait4_n;		/* S492: [wait4] records (cap 32) */
+	unsigned int wait4_conn;		/* S495: waits of THIS conn (census cadence) */
 	/* S439: the three return addresses above rsp for the last few syscalls —
 	 * the ledger's rip is always inside the libc syscall stub, so the only
 	 * thing that names the caller in login.c is the guest stack. */

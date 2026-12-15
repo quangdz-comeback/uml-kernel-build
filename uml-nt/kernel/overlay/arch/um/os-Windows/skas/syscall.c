@@ -56,6 +56,7 @@ static inline int uml_nt_heavy_on(void)
 #include <ttymodel.h>
 #include <feedgate.h>
 #include "erestart_model.h"
+#include "sigresolve_model.h"
 /* S486: the feed gate's stage lives in console.c, and the exec path is where it
  * moves to 3 — sys_execve is the only site that knows the conn that did it. */
 extern struct uml_nt_feed_gate uml_nt_console_gate;
@@ -184,25 +185,32 @@ static unsigned long long call_vfs(struct uml_nt_stub_conn *c,
 
 	for (;;) {
 		long long r;
-		int pending = 0, handled = 0, sig = 0;
+		int pending = 0, handled = 0, sig = 0, blocked = 0;
+		unsigned long long priv0 = 0, shared0 = 0;
 		static int restart_n;	/* S493: [restart] budget */
 
 		ret = sys_vfs(nr, a);
 		if ((long long)ret != (long long)UML_NT_ERESTART)
 			return ret;
 		if (current != NULL) {
-			int i;
-
+			priv0 = (unsigned long long)
+				current->pending.signal.sig[0];
+			if (current->signal != NULL)
+				shared0 = (unsigned long long)
+					current->signal->shared_pending.signal.sig[0];
 			pending = signal_pending(current) ? 1 : 0;
-			for (i = 1; i <= _NSIG && sig == 0; i++)
-				if (sigismember(&current->pending.signal, i))
-					sig = i;
+			/* S495: resolve from the THREAD mask first, then the
+			 * PROCESS-WIDE one — 494 printed sig=0 because it only read
+			 * the private mask while the bit sat in shared_pending. */
+			sig = uml_nt_sig_resolve(priv0, shared0);
 			if (sig > 0 && current->sighand != NULL) {
 				struct k_sigaction *ka =
 					&current->sighand->action[sig - 1];
 
 				handled = (ka->sa.sa_handler != SIG_DFL &&
 					   ka->sa.sa_handler != SIG_IGN) ? 1 : 0;
+				blocked = sigismember(&current->blocked,
+						      sig) ? 1 : 0;
 			}
 		}
 		r = uml_nt_restart_action((long long)ret, pending, handled,
@@ -212,12 +220,12 @@ static unsigned long long call_vfs(struct uml_nt_stub_conn *c,
 		 * lying: the TIF flag (a stale bit the signal path never cleared)
 		 * or the mask (real signals). pending0 is the raw bit mask. */
 		if (restart_n < 16) {
-			unsigned long long p0 = 0;
 			int tif = 0, fatal = 0;
+			static int phantom_clears;
+			static int phantom_sig;
+			static unsigned long long phantom_shared;
 
 			if (current != NULL) {
-				p0 = (unsigned long long)
-					current->pending.signal.sig[0];
 				tif = test_tsk_thread_flag(current,
 							   TIF_SIGPENDING) ? 1 : 0;
 				fatal = fatal_signal_pending(current) ? 1 : 0;
@@ -225,19 +233,43 @@ static unsigned long long call_vfs(struct uml_nt_stub_conn *c,
 			restart_n++;
 			os_info("[restart] pid=%d nr=%llu ret=%lld sig=%d "
 				"handler=%d action=%d restarts=%d tp=%d "
-				"tif_sig=%d pending0=0x%llx fatal=%d\n",
+				"tif_sig=%d pending0=0x%llx shared0=0x%llx "
+				"blocked=%d fatal=%d\n",
 				(int)c->pid, nr, (long long)ret, sig, handled,
-				(int)r, restarts, pending, tif, p0, fatal);
-			/* S494 (1) fix: tif set with an EMPTY pending mask is a
-			 * stale flag — every blocking syscall then restarts forever
-			 * on a signal that does not exist. recalc_sigpending() is
-			 * Linux's own answer (it clears the flag when nothing is
-			 * pending) and is a no-op when something really is. */
-			if (tif != 0 && p0 == 0) {
+				(int)r, restarts, pending, tif, priv0, shared0,
+				blocked, fatal);
+			/* S495: recalculate the flag ONLY when both masks are empty
+			 * — a real (even blocked) signal keeps its flag, and
+			 * clearing it would lose the signal. This is the audit's
+			 * conclusion in code form. */
+			if (tif != 0 && uml_nt_sig_phantom(priv0, shared0)) {
 				recalc_sigpending();
 				os_info("[restart] pid=%d nr=%llu "
-					"tif-stale refreshed (pending0=0)\n",
+					"tif-phantom refreshed (both masks empty)\n",
 					(int)c->pid, nr);
+			} else if (tif != 0) {
+				/* the bit is real: count the recalcs it survives. A
+				 * blocked signal legitimately survives them all, and
+				 * the line says so instead of blaming a stale flag. */
+				if (sig != 0 && sig == phantom_sig &&
+				    shared0 == phantom_shared)
+					phantom_clears++;
+				else {
+					phantom_sig = sig;
+					phantom_shared = shared0;
+					phantom_clears = 1;
+				}
+				if (uml_nt_sig_is_phantom(phantom_clears, shared0,
+							  sig)) {
+					os_info("[sig-phantom] sig=%d "
+						"shared0=0x%llx clears=%d "
+						"blocked=%d handled=%d — the bit "
+						"survives every recalc; the "
+						"dequeue path is the question\n",
+						sig, shared0, phantom_clears,
+						blocked, handled);
+					phantom_clears = 0;	/* say it once */
+				}
 			}
 		}
 		if (r == UML_NT_RESTART_PASS)
