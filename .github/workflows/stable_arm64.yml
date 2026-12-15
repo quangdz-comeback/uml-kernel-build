@@ -117,13 +117,13 @@ jobs:
         run: |
           cd linux-${{ env.KVER }}
           rc=0
-          python3 tools/arm-port/apply.py --tree . \
-            --series patches/arm/arm64-port.patch \
-            --reference tools/arm-port/reference \
-            --report arm-port-drift-arm64.md || rc=$?
+          python3 ../tools/arm-port/apply.py --tree . \
+            --series ../patches/arm/arm64-port.patch \
+            --reference ../tools/arm-port/reference \
+            --report ../arm-port-drift-arm64.md || rc=$?
           if [ "$rc" -ne 0 ]; then
             echo "::error::arm64 port did not land cleanly (rc=$rc; 3=drift, 4=verify) — see arm-port-drift-arm64.md"
-            cat arm-port-drift-arm64.md || true
+            cat ../arm-port-drift-arm64.md || true
             exit "$rc"
           fi
           # Belt and braces: the applier verifies added lines, but the
