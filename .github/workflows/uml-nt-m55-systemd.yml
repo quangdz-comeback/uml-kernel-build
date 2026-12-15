@@ -60,6 +60,14 @@ on:
         description: "S501 shell variant: 0 off, 1 bash --noprofile --norc, 2 /bin/sh -i"
         type: string
         default: "0"
+      dhyg:
+        description: "S507 dispatch-hygiene lever: 0 off, 1 host-pointers only (default), 2 whole window (505)"
+        type: string
+        default: "1"
+      deathmap:
+        description: "S507 [death-map] lever: 0 off, 1 on (default)"
+        type: string
+        default: "1"
   push:
     branches: ["uml-nt/**"]
     paths: [".github/workflows/uml-nt-m55-systemd.yml"]
@@ -620,6 +628,8 @@ jobs:
             "root=98:0" "rw" \
             "SYSTEMD_LOG_TARGET=console" "SYSTEMD_LOG_LOCATION=1" \
             "uml_nt_ab=${{ inputs.ab || '0' }}" \
+            "uml_nt_dhyg=${{ inputs.dhyg || '1' }}" \
+            "uml_nt_deathmap=${{ inputs.deathmap || '1' }}" \
             ${WITNESS_ARG:+$WITNESS_ARG} \
             ${PROBE_ARG:+$PROBE_ARG} \
             ${XSLEV_ARG:+$XSLEV_ARG} \

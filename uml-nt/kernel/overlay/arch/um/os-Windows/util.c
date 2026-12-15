@@ -299,6 +299,30 @@ void os_warn(const char *fmt, ...)
 	va_end(args);
 }
 
+/* S507: boot-flag reader for the A/B levers. Accepts both spellings the
+ * harness may use — the kernel cmdline form (uml_nt_x=) and the env-style form
+ * the launcher may forward (UML_NT_X=) — and caches nothing: callers cache. */
+int uml_nt_boot_flag(const char *key, int dflt)
+{
+	int i;
+	size_t kl = 0;
+
+	while (key[kl] != 0)
+		kl++;
+	for (i = 0; i < uml_boot.argc; i++) {
+		const char *a = uml_boot.argv[i];
+
+		if (a == NULL)
+			continue;
+		if (__builtin_strncmp(a, key, kl) != 0 || a[kl] != '=')
+			continue;
+		return (a[kl + 1] == '0') ? 0 :
+		       (a[kl + 1] == '2') ? 2 :
+		       (a[kl + 1] == '1') ? 1 : dflt;
+	}
+	return dflt;
+}
+
 void os_dump_core(void)
 {
 	/* Upstream: dump logs + core file via host tools. NT M1: flush

@@ -127,6 +127,9 @@ jobs:
           # S506: [death-map] classifies the rip at every death, and the
           # hygiene's totals are readable even without an UNOWNED record.
           bash uml-nt/tests/test_death_map.sh
+          # S507: the regression bisect levers (dhyg 0/1/2, deathmap 0/1) and
+          # the narrow hygiene default.
+          bash uml-nt/tests/test_bisect_flags.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -236,6 +239,7 @@ jobs:
             uml-nt/tests/test_exec_perm.sh \
             uml-nt/tests/test_dispatch_hygiene.sh \
             uml-nt/tests/test_death_map.sh \
+            uml-nt/tests/test_bisect_flags.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

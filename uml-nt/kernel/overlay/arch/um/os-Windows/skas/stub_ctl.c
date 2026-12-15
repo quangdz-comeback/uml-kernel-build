@@ -14154,6 +14154,38 @@ static void uml_nt_d20_guard_answer(struct uml_nt_stub_conn *c)
 static int g_dhyg_windows;
 static unsigned long long g_dhyg_evicted;
 
+/* S507: the lever. 0 = off, 1 = DEFAULT (zero only host-range pointers — the
+ * class that becomes a guest return address), 2 = the 505 behaviour (zero every
+ * non-zero qword in the window). One is the safe mode because the window can
+ * hold real guest data (this port keeps wire/argv tables and parked-answer
+ * copies on the stack), and a wrong wipe would explain a boot that suddenly
+ * dies at 578 lines. */
+int uml_nt_dhyg_mode(void)
+{
+	static int m = -1;
+
+	if (m >= 0)
+		return m;
+	m = uml_nt_boot_flag("uml_nt_dhyg", 1);
+	if (m == 1 && uml_nt_boot_flag("uml_nt_dhyg_whole", 0) == 1)
+		m = 2;
+	os_info("[dhyg] mode=%d (%s)\n", m,
+		m == 0 ? "OFF" : m == 2 ? "whole window (505 behaviour)" :
+		"host pointers only (default)");
+	return m;
+}
+
+int uml_nt_deathmap_on(void)
+{
+	static int m = -1;
+
+	if (m >= 0)
+		return m;
+	m = uml_nt_boot_flag("uml_nt_deathmap", 1);
+	os_info("[death-map] %s\n", m ? "on" : "OFF (uml_nt_deathmap=0)");
+	return m;
+}
+
 void uml_nt_dispatch_hygiene(void *conn)
 {
 	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
@@ -14162,12 +14194,20 @@ void uml_nt_dispatch_hygiene(void *conn)
 	unsigned long long rsp, lo, hi, q, written = 0, host = 0;
 	int port;
 
+	static int guard_n;
+
 	if (c == NULL || c->mm == NULL || c->d == NULL)
+		return;
+	if (uml_nt_dhyg_mode() == 0)
 		return;
 	d = c->d;
 	rsp = d->regs.rsp;
-	if (rsp <= 0x3000)
+	if (rsp <= 0x3000) {
+		if (guard_n++ < 8)
+			os_info("[dhyg] guard why=rsp-low rsp=0x%llx pid=%lu\n",
+				rsp, (unsigned long)c->pid);
 		return;			/* nothing safely below: leave it alone */
+	}
 	lo = rsp - 0x3000;
 	hi = rsp - 0x1000;
 	{
@@ -14184,8 +14224,16 @@ void uml_nt_dispatch_hygiene(void *conn)
 					 (char *)uml_boot.physmem_base + off, 8);
 			if (v == 0)
 				continue;
-			if (v >= 0x7ff000000000ull && v < 0x800000000000ull)
+			if (v >= 0x7ff000000000ull && v < 0x800000000000ull) {
 				host++;
+			} else if (uml_nt_dhyg_mode() == 1) {
+				/* S507: default mode leaves every ordinary
+				 * qword alone — real guest data lives down
+				 * here (wire/argv tables, parked answers),
+				 * and only a HOST pointer can become a
+				 * guest return address. */
+				continue;
+			}
 			{
 				unsigned long long z = 0;
 
@@ -14237,6 +14285,8 @@ void uml_nt_death_map_dump(void)
 	unsigned long long d16[2] = {0, 0};
 	const char *why;
 
+	if (!uml_nt_deathmap_on())
+		return;
 	if (c == NULL || c->d == NULL || c->mm == NULL) {
 		os_info("[death-map] no conn for this death (kernel-side fault "
 			"outside a round)\n");

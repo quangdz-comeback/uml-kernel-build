@@ -74,6 +74,14 @@ void uml_nt_dispatch_hygiene_summary(void);
 void uml_nt_death_note_conn(void *conn);
 void uml_nt_death_map_dump(void);
 
+/* S507: boot flags for the two witnesses added in 505/506, so the regression
+ * can be bisected without rebuilding: uml_nt_dhyg=0|1|2 (off | host-pointers
+ * only | whole window) and uml_nt_deathmap=0|1. Uppercase env-style spellings
+ * are accepted too. */
+int uml_nt_boot_flag(const char *key, int dflt);
+int uml_nt_dhyg_mode(void);
+int uml_nt_deathmap_on(void);
+
 /* S501 (A3): the last SIGHUP's sender, recorded by [sig-src] in kernel/signal.c
  * (patch 0022) so [exit-why] can say who ended the shell. */
 extern int uml_nt_hup_from_pid;
