@@ -35,8 +35,10 @@ fi
 # ---- 2. the two levers --------------------------------------------------
 grep -q 'int uml_nt_dhyg_mode(void)' "$C" || { echo "FAIL: no dhyg mode"; exit 1; }
 grep -q 'int uml_nt_deathmap_on(void)' "$C" || { echo "FAIL: no deathmap lever"; exit 1; }
-grep -q 'uml_nt_boot_flag("uml_nt_dhyg", 1)' "$C" \
-	|| { echo "FAIL: dhyg default is not 1"; exit 1; }
+# S507 bisect verdict: the hygiene is OFF by default (see the table in the
+# round's report); 1 and 2 stay selectable for the work that fixes the publish
+grep -q 'uml_nt_boot_flag("uml_nt_dhyg", 0)' "$C" \
+	|| { echo "FAIL: the dhyg default is not the bisect verdict (0)"; exit 1; }
 grep -q 'uml_nt_boot_flag("uml_nt_deathmap", 1)' "$C" \
 	|| { echo "FAIL: deathmap default is not 1"; exit 1; }
 grep -q 'if (uml_nt_dhyg_mode() == 0)' "$C" || { echo "FAIL: dhyg=0 does not switch off"; exit 1; }

@@ -61,9 +61,9 @@ on:
         type: string
         default: "0"
       dhyg:
-        description: "S507 dispatch-hygiene lever: 0 off, 1 host-pointers only (default), 2 whole window (505)"
+        description: "S507 dispatch-hygiene lever: 0 off (DEFAULT, bisect verdict), 1 host-pointers only, 2 whole window"
         type: string
-        default: "1"
+        default: "0"
       deathmap:
         description: "S507 [death-map] lever: 0 off, 1 on (default)"
         type: string
@@ -628,7 +628,7 @@ jobs:
             "root=98:0" "rw" \
             "SYSTEMD_LOG_TARGET=console" "SYSTEMD_LOG_LOCATION=1" \
             "uml_nt_ab=${{ inputs.ab || '0' }}" \
-            "uml_nt_dhyg=${{ inputs.dhyg || '1' }}" \
+            "uml_nt_dhyg=${{ inputs.dhyg || '0' }}" \
             "uml_nt_deathmap=${{ inputs.deathmap || '1' }}" \
             ${WITNESS_ARG:+$WITNESS_ARG} \
             ${PROBE_ARG:+$PROBE_ARG} \

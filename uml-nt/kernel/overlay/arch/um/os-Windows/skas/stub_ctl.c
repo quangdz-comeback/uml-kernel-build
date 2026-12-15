@@ -14166,7 +14166,13 @@ int uml_nt_dhyg_mode(void)
 
 	if (m >= 0)
 		return m;
-	m = uml_nt_boot_flag("uml_nt_dhyg", 1);
+	/* S507 BISECT VERDICT: default OFF. With the hygiene on the boot dies at
+	 * 15.6k-18.6k lines (both modes, [death-map] why=file-map-data); with it
+	 * off the same commit walks 69.1k and 69.9k lines. The host pointers in
+	 * the dispatch window are load-bearing, so WIPING them is the regression
+	 * — the real fix is to stop the publish, not to erase the evidence
+	 * (S508). The lever stays, and 1/2 remain selectable for that work. */
+	m = uml_nt_boot_flag("uml_nt_dhyg", 0);
 	if (m == 1 && uml_nt_boot_flag("uml_nt_dhyg_whole", 0) == 1)
 		m = 2;
 	os_info("[dhyg] mode=%d (%s)\n", m,
