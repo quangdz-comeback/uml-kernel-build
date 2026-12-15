@@ -79,6 +79,12 @@ void uml_nt_death_map_dump(void);
 const char *uml_nt_vma_class(void *conn, unsigned long long rip);
 int uml_nt_bad_trap_count(void);
 
+/* S513: is a VA covered by a recorded file mapping, and how many rips were not
+ * (coverage as a number). */
+int uml_nt_fmap_covered(void *conn, unsigned long long va);
+unsigned long uml_nt_fmap_miss_total(void);
+void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid);
+
 /* S507: boot flags for the two witnesses added in 505/506, so the regression
  * can be bisected without rebuilding: uml_nt_dhyg=0|1|2 (off | host-pointers
  * only | whole window) and uml_nt_deathmap=0|1. Uppercase env-style spellings

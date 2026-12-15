@@ -24,6 +24,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 O="$HERE/../kernel/overlay/arch/um/os-Windows"
 M="$O/elfpt_model.h"
 S="$O/skas/syscall.c"
+P="$O/skas/process.c"
 C="$O/skas/stub_ctl.c"
 CC="${CC:-clang}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -85,7 +86,7 @@ grep -q '\[execpt\]' "$S" || { echo "FAIL: the read is not reported"; exit 1; }
 # S512b: eager file maps (ld.so's libc) get their own per-mapping record
 grep -q 'struct uml_nt_fmap' "$O/include/syscall.h" \
 	|| { echo "FAIL: no per-mapping record for eager file maps"; exit 1; }
-grep -q 'uml_nt_fmap_note(c, addr, len, off, f)' "$S" \
+grep -q 'uml_nt_fmap_note(' "$S" \
 	|| { echo "FAIL: the file-mmap path does not record the ranges"; exit 1; }
 grep -q 'need <= 4096' "$S" || { echo "FAIL: the phdr read is unbounded"; exit 1; }
 # the ranges live on the region (per their own file), read via kernel_read
@@ -109,4 +110,18 @@ grep -q 'uml_nt_conn_registered(o)' "$C" || { echo "FAIL: stale-conn guard gone"
 grep -q 'uml_nt_stub_view_ok(o->d)' "$C" || { echo "FAIL: stale-view guard gone"; exit 1; }
 grep -q 'uml_nt_boot_flag("uml_nt_dhyg", 0)' "$C" || { echo "FAIL: dhyg default changed"; exit 1; }
 
-echo "execpt: a file's PF_X ranges decide text, and nothing else claims text"
+# ---- 5. S513: EVERY file map is hooked, and coverage is a number -------
+grep -q 'uml_nt_fmap_note(c, va, len, off,' "$S" \
+	|| { echo "FAIL: the common file-map exit does not record (fresh path)"; exit 1; }
+grep -q 'int uml_nt_fmap_covered(void \*conn, unsigned long long va)' "$S" \
+	|| { echo "FAIL: no coverage test"; exit 1; }
+grep -q 'uml_nt_fmap_miss("bad-trap"' "$C" \
+	|| { echo "FAIL: [bad-trap] does not report a coverage miss"; exit 1; }
+grep -q 'uml_nt_fmap_miss("death-map"' "$C" \
+	|| { echo "FAIL: [death-map] does not report a coverage miss"; exit 1; }
+grep -q '\[execpt\] miss va=0x%llx (no record)' "$S" \
+	|| { echo "FAIL: a miss is not named"; exit 1; }
+grep -q 'fmap_miss_total=%lu' "$P" \
+	|| { echo "FAIL: the miss total is not printed at death"; exit 1; }
+
+echo "execpt: a file's PF_X ranges decide text, nothing else claims text, and coverage is counted"

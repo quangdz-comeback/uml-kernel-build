@@ -2695,6 +2695,9 @@ void userspace(struct uml_pt_regs *regs)
 									rsrc = "resume_rip";
 								else if (dr == c->res_trap_rip)
 									rsrc = "trap";
+								os_info("[resume-rip] "
+									"fmap_miss_total=%lu\n",
+									uml_nt_fmap_miss_total());
 								os_info("[resume-rip] last=0x%llx "
 									"last_src=%s death=0x%llx "
 									"equal=%d src=%s cmd=%u "

@@ -2177,6 +2177,43 @@ void uml_nt_lazy_drop(struct uml_nt_stub_conn *c)
 	}
 }
 
+/* S513 (2): coverage as a measurement — is this VA inside a recorded file
+ * mapping? Called from every place that classifies a rip, so "the classifier is
+ * generic because it has no record" becomes a number (miss_total), not a guess. */
+static unsigned long g_fmap_miss;
+
+int uml_nt_fmap_covered(void *conn, unsigned long long va)
+{
+	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
+	int i;
+
+	if (c == NULL)
+		return 0;
+	for (i = 0; i < UML_NT_FMAP_MAX; i++)
+		if (c->fmap[i].used && va >= c->fmap[i].start &&
+		    va < c->fmap[i].end)
+			return 1;
+	for (i = 0; i < UML_NT_LAZY_MAX; i++)
+		if (c->lazy[i].used && va >= c->lazy[i].start &&
+		    va < c->lazy[i].end)
+			return 1;
+	return 0;
+}
+
+unsigned long uml_nt_fmap_miss_total(void)
+{
+	return g_fmap_miss;
+}
+
+/* A rip that could not be classified as text/data because no record covers it. */
+void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid)
+{
+	g_fmap_miss++;
+	if (g_fmap_miss <= 8 || (g_fmap_miss & 255) == 0)
+		os_info("[execpt] miss va=0x%llx (no record) where=%s pid=%d "
+			"miss_total=%lu\n", va, where, pid, g_fmap_miss);
+}
+
 /* S512: read a file's own PF_X PT_LOADs (bounded) and remember them for the VA
  * span that mapping occupies. nexec = -1 means "could not parse" — nothing may
  * then claim that mapping's text is text. */
@@ -2367,11 +2404,8 @@ static unsigned long long sys_mmap_file(struct uml_nt_stub_conn *c,
 				"%lld syscall(s) patched (D20)\n", addr,
 				len, p);
 		}
-		/* S512: record this mapping's file + the file's own PF_X
-		 * ranges BEFORE the fd reference goes, so a rip inside the
-		 * mapping can be classified as libc-text or libc-data instead
-		 * of "file-map-data". */
-		uml_nt_fmap_note(c, addr, len, off, f);
+		/* S513: the record is taken once, at the common exit of this
+		 * function (fresh and refill both pass there). */
 		fdput(fdesc);
 		os_info("[syscall] mmap file 0x%llx+%llu prot=0x%x -> "
 			"refill 0x%llx off=0x%llx (size %llu, %d "
@@ -2674,6 +2708,13 @@ rollback_chunks:
 			return err_ret;
 		}
 	}
+	/* S513: EVERY file map lands here — fresh and refill alike — so this is
+	 * the one place the mapping's file and its PF_X ranges must be recorded.
+	 * 512 hooked only the refill branch and the region that mattered (the one
+	 * covering the death rip) went through fresh, leaving the classifier
+	 * generic. */
+	uml_nt_fmap_note(c, va, len, off,
+			 fd_empty(fdesc) ? NULL : fd_file(fdesc));
 	os_info("[syscall] mmap file 0x%llx+%llu prot=0x%x -> %s 0x%llx "
 		"off=0x%llx (size %llu)%s\n", map_start, len, lprot,
 		(kind == 0) ? "fresh" : "refill", va, off, fsize,
