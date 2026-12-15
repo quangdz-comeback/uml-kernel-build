@@ -136,7 +136,9 @@ grep -q 'int delta = -1' "$S" \
 #    rides the same delivery guard.
 grep -q 'uml_nt_console_deliver_marker_now((int)c->pid)' "$K" \
 	|| { echo "FAIL: the marker branch changed"; exit 1; }
-grep -q 'to=4 anchor=con-read' "$K" || { echo "FAIL: the arm point moved"; exit 1; }
+# S487 moved the arm to the gate (the con-read door could never fire: rax is
+# the syscall number). The arm point still exists, under its own name.
+grep -q 'to=4 anchor=arm-gate' "$K" || { echo "FAIL: the arm point vanished"; exit 1; }
 grep -q 'uml_nt_console_flush_all' "$C" || { echo "FAIL: flush-all vanished"; exit 1; }
 
 echo "diag485: one summary line, printed where the run ends"

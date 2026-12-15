@@ -65,6 +65,17 @@ unsigned long uml_nt_con_diag_arm_eval_count(void);
 void uml_nt_console_note_gate_conn(int pid, int is_login, int chain_login);
 void uml_nt_console_note_stage(int old_stage, int new_stage, int pid,
 			       int is_login, int chain_login, const char *why);
+
+/* S487 (1): the exec birth inherits the chain from the conn that exec'd, not
+ * from the binary's name (/bin/bash is not a login-chain path). */
+void uml_nt_exec_source_note(int is_login, int chain_login, int pid);
+void uml_nt_exec_source_clear(void);
+
+/* S487 (iii): how close the running thread is to its own guard page. Called on
+ * the dispatch entry; prints when slack < 16 KiB (cap 32) and keeps the
+ * running minimum for the terminating report. */
+void uml_nt_stack_slack_probe(const char *at_fn);
+unsigned long long uml_nt_stack_slack_min(void);
 void uml_nt_con_diag_flush_in(void);
 void uml_nt_con_diag_flush_out(void);
 void uml_nt_con_diag_arm_commit(void);

@@ -2116,10 +2116,27 @@ void userspace(struct uml_pt_regs *regs)
 						long long uo = -1;
 						unsigned long long urun = 0;
 
+						/* S487 (iii): 0xC00000FD is
+						 * STACK_OVERFLOW, so the
+						 * line must carry the stack:
+						 * the stub thread's own
+						 * slack (measured by the
+						 * stub against ITS TEB),
+						 * this thread's minimum,
+						 * and whether a grow was
+						 * refused. Otherwise "stack
+						 * overflow" is a name for a
+						 * symptom. */
 						os_info("[stubtest] UNOWNED "
 							"code=%08x last_cmd=%u "
 							"rip=%llx rsp=%llx "
-							"op=%llu addr=%llx\n",
+							"op=%llu addr=%llx "
+							"stub_slack=%lld "
+							"stub_stackbase=%llx "
+							"stub_stacksize=%llx "
+							"stub_tid=%llu "
+							"kstack_min=%llu "
+							"grow_refused=%lu\n",
 							(unsigned)c->d->
 								unowned_code,
 							(unsigned)c->d->
@@ -2127,7 +2144,16 @@ void userspace(struct uml_pt_regs *regs)
 							c->d->unowned_rip,
 							c->d->unowned_rsp,
 							c->d->unowned_op,
-							c->d->unowned_addr);
+							c->d->unowned_addr,
+							(long long)c->d->
+								unowned_slack,
+							c->d->
+								unowned_stackbase,
+							c->d->
+								unowned_stacksize,
+							c->d->tid,
+							uml_nt_stack_slack_min(),
+							uml_nt_stack_grow_refused);
 						/* D28 follow-up: the exception
 						 * RIP's backing run + the
 						 * TO_GUEST ledger for it —

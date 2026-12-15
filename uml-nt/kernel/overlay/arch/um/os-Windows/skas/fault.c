@@ -117,6 +117,11 @@ static int plan_guards(const struct uml_nt_mm *mm,
  *   0  = not a stack fault: the caller falls through to the ordinary
  *        wild-pointer decision.
  */
+/* S487 (iii): how many grows were REFUSED. A 0xC00000FD death next to a nonzero
+ * count is "the stack wanted to grow and was told no"; next to zero it is some
+ * other stack (the thread's own, or the guest's below its floor). */
+unsigned long uml_nt_stack_grow_refused;
+
 int uml_nt_stack_grow(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 		      unsigned long long addr, unsigned long long rsp,
 		      struct uml_nt_fault_plan *plan)
@@ -129,6 +134,7 @@ int uml_nt_stack_grow(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 	if (d == 0)
 		return 0;
 	if (d < 0) {
+		uml_nt_stack_grow_refused++;
 		plan->kill = 1;
 		plan->kill_why = 'k';
 		return -1;
@@ -143,6 +149,7 @@ int uml_nt_stack_grow(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 	off = uml_nt_phys_alloc_span(ph, UML_NT_STACK_GROW_UNIT /
 					UML_NT_PHYS_RUN_SIZE);
 	if (off < 0) {
+		uml_nt_stack_grow_refused++;
 		plan->kill = 1;
 		plan->kill_why = 'a';
 		return -1;
@@ -151,12 +158,14 @@ int uml_nt_stack_grow(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 			       (unsigned long long)off, 0x04u /* RW */, 0,
 			       (unsigned long long)uml_nt_phys_gen(ph, off)) < 0) {
 		uml_nt_phys_unref(ph, off);
+		uml_nt_stack_grow_refused++;
 		plan->kill = 1;
 		plan->kill_why = '?';
 		return -1;
 	}
 	if (plan_op(plan, UML_NT_FOP_MAP, 0x04u, start,
 		    UML_NT_STACK_GROW_UNIT, (unsigned long long)off) < 0) {
+		uml_nt_stack_grow_refused++;
 		plan->kill = 1;
 		plan->kill_why = 'o';
 		return -1;

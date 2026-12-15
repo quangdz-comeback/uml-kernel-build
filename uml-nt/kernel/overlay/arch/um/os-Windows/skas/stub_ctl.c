@@ -11499,62 +11499,6 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 			uml_nt_console_feed_port(),
 			(void *)uml_nt_console_port_itty(
 				uml_nt_console_feed_port()));
-		/* S467: the console is a queue shared by many readers — a marker
-		 * pushed into the ring is eaten by whichever process reads next
-		 * (drain 0/145 contained it). So do not push: remember the pid that
-		 * is ready, and inject the payload directly into THAT pid's next
-		 * read buffer. */
-		/* S468: this block is a POST-READ witness — the stub-side console
-		 * driver fills the buffer itself, so there is nowhere to inject.
-		 * Instead: push the marker, and push it again every time a DIFFERENT
-		 * pid eats it, until the asking pid finally gets one. */
-		if (d->args[0] == 0 && uml_nt_console_marker_is_pending() &&
-		    uml_nt_console_gate.stage >= 3) {
-			if (uml_nt_console_marker_pid() == 0) {
-				/* S482: one state machine only — console.c owns the
-				 * pid; this call arms it. */
-				/* S478: no push here — the marker rides the PUMP
-				 * (arm point), the only path that has delivered bytes a
-				 * reader actually consumed. */
-				/* S483: clear BOTH queues at the arm point, so bash's
-				 * next read is empty and it parks — that is what makes
-				 * the pump able to deliver at all. */
-				/* S485: Astra's (b) — the flush may never come back
-				 * (lock recursion / a sleeping ldisc called from the
-				 * syscall handler). One pick_port for the whole
-				 * bracket, ENTER before it and EXIT after it: an
-				 * ENTER without EXIT is a flush that did not return,
-				 * and flush_in/flush_out carry that to the summary. */
-				{
-					int aport = nt_con_pick_port();
-
-					uml_nt_con_diag_flush_in();
-					os_info("[arm-flush] ENTER pid=%d port=%d stage=%d "
-						"pending=%d\n", (int)c->pid, aport,
-						uml_nt_console_gate.stage,
-						uml_nt_console_marker_is_pending());
-					(void)uml_nt_console_flush_all(aport);
-					uml_nt_con_diag_flush_out();
-					os_info("[arm-flush] EXIT pid=%d port=%d\n",
-						(int)c->pid, aport);
-				}
-				uml_nt_console_marker_pending((int)c->pid);
-				uml_nt_con_diag_arm_commit();
-				os_info("[feed-stage] to=4 anchor=con-read "
-					"pid=%d pending\n", uml_nt_console_marker_pid());
-			} else if ((int)c->pid != uml_nt_console_marker_pid() &&
-				   uml_nt_console_marker_attempts() < 12) {
-				/* S478: no second push — one source of truth. */
-				uml_nt_console_marker_attempt();
-				os_info("[feed-stage] refeed-skip n=%d eater_pid=%d\n",
-					uml_nt_console_marker_attempts(), (int)c->pid);
-			} else if ((int)c->pid == uml_nt_console_marker_pid() &&
-				   uml_nt_console_marker_is_pending()) {
-				(void)0;
-				os_info("[feed-stage] marker-consumed pid=%d\n",
-					(int)c->pid);
-			}
-		}
 	}
 	/* S73: a login conn parking in a wait-for-input syscall is the prompt.
 	 * Arm one line — stage machine decides which — and say so. */
@@ -11651,6 +11595,42 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 		if (in_gate) {
 			uml_nt_console_note_chain_alive(1);
 
+			/* S487 (2): THE ARM POINT. It used to live inside a block
+			 * gated on `d->regs.rax > 0 && d->args[0] == 0` — and rax at
+			 * a syscall trap is the SYSCALL NUMBER, so the branch could
+			 * only fire on a non-read syscall that passed 0 as its first
+			 * argument. Referee 485 measured the result: arm_commit=0,
+			 * flush_in=0, pending=0 in 69554 gate evaluations. The arm
+			 * belongs where the park already is: a chain conn asking for
+			 * input (nr 0/7/23/270/271) at stage >= 3. S483's flush rides
+			 * along, because a parked bash needs an EMPTY queue before the
+			 * marker can be delivered to it. */
+			if (parked && uml_nt_console_gate.stage >= 3 &&
+			    !uml_nt_console_marker_is_pending() &&
+			    uml_nt_console_marker_pid() == 0) {
+				/* S485: Astra's (b) — the flush may never come back
+				 * (lock recursion / a sleeping ldisc called from the
+				 * syscall handler). One pick_port for the whole
+				 * bracket, ENTER before it and EXIT after it: an
+				 * ENTER without EXIT is a flush that did not return,
+				 * and flush_in/flush_out carry that to the summary. */
+				int aport = nt_con_pick_port();
+
+				uml_nt_con_diag_flush_in();
+				os_info("[arm-flush] ENTER pid=%d port=%d "
+					"stage=%d pending=%d\n", (int)c->pid,
+					aport, uml_nt_console_gate.stage,
+					uml_nt_console_marker_is_pending());
+				(void)uml_nt_console_flush_all(aport);
+				uml_nt_con_diag_flush_out();
+				os_info("[arm-flush] EXIT pid=%d port=%d\n",
+					(int)c->pid, aport);
+				uml_nt_console_marker_pending((int)c->pid);
+				uml_nt_con_diag_arm_commit();
+				os_info("[feed-stage] to=4 anchor=arm-gate "
+					"pid=%d pending\n",
+					uml_nt_console_marker_pid());
+			}
 			/* S479: the gate had no marker branch, so the pump never ran
 			 * for bash — every [feed-arm] belonged to agetty at stage 1. A
 			 * pending marker belongs to ONE pid and must be delivered on
@@ -12522,6 +12502,54 @@ int uml_nt_dbg_flag(void)
 	return uml_nt_dbg_on;
 }
 
+/* S487 (1): the conn born by an exec inherits the CHAIN from the conn that
+ * exec'd — the name of the binary cannot answer it. Referee 486 caught the lie:
+ *   binfmt_umlnt: load_binary /bin/bash (conn pid 6088)
+ *   [con-read] pid=6088 fd=0 ... is_login=0 chain_login=0
+ * path_is_login_chain("/bin/bash") is false, so the old adopt() left the shell's
+ * conn outside the gate (is_login || chain_login), the gate never evaluated for
+ * it ([arm-eval] zero lines with that pid), and the marker could never be
+ * delivered. The execing conn is the only thing that knows the answer, so
+ * sys_execve records it here and the exec birth applies it. */
+static int g_exec_src_valid;
+static int g_exec_src_login;
+static int g_exec_src_chain;
+static int g_exec_src_pid;
+
+void uml_nt_exec_source_note(int is_login, int chain_login, int pid)
+{
+	g_exec_src_valid = 1;
+	g_exec_src_login = is_login ? 1 : 0;
+	g_exec_src_chain = chain_login ? 1 : 0;
+	g_exec_src_pid = pid;
+}
+
+void uml_nt_exec_source_clear(void)
+{
+	g_exec_src_valid = 0;
+}
+
+/* The contract: exec FROM a conn inside the chain => the new conn is inside the
+ * chain. Exec from a conn outside it stays outside. */
+static int uml_nt_exec_source_chain_login(void)
+{
+	int in_chain = g_exec_src_valid &&
+		       (g_exec_src_login || g_exec_src_chain);
+
+	if (g_exec_src_valid) {
+		static int inherit_n;
+
+		if (inherit_n < 16) {
+			inherit_n++;
+			os_info("[exec-inherit] src_pid=%d is_login=%d "
+				"chain_login=%d -> child chain_login=%d\n",
+				g_exec_src_pid, g_exec_src_login,
+				g_exec_src_chain, in_chain);
+		}
+	}
+	return in_chain;
+}
+
 static void uml_nt_exec_path_adopt(struct uml_nt_stub_conn *c)
 {
 	int i;
@@ -12761,6 +12789,11 @@ int uml_nt_fork_seed(struct uml_nt_stub_conn *child)
 		/* exec/bprm birth: the binary comes from the execve that is
 		 * building this mm (sys_execve's hint). */
 		uml_nt_exec_path_adopt(child);
+		/* S487 (1): ... and the CHAIN comes from the conn that exec'd.
+		 * OR, not assign: an exec of /bin/login by a conn outside the
+		 * chain is still a chain birth (adopt() already set it). */
+		if (uml_nt_exec_source_chain_login())
+			child->chain_login = 1;
 		return 0; /* exec/bprm birth — nothing to seed */
 	}
 	/* Shelley 199: the chain flag is inherited, never guessed — a child

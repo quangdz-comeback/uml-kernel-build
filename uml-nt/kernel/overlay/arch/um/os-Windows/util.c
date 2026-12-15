@@ -315,6 +315,42 @@ void os_dump_core(void)
 		;
 }
 
+/* S487 (iii): how close the running thread is to its own guard page, as a
+ * number on the log. The 0xC00000FD death (`UNOWNED code=c00000fd`) is
+ * STACK_OVERFLOW, and the referee cannot tell "the guest's stack grew late"
+ * from "the handler ran with no stack left" without it. TEB.StackLimit is what
+ * Windows itself compares against, so slack is measured the same way the OS
+ * does it: rsp - StackLimit. Called on the dispatch entry (once per round), it
+ * is two gs: reads and a compare. */
+static unsigned long long g_stack_slack_min = ~0ULL;
+static int g_stack_slack_n;
+
+unsigned long long uml_nt_stack_slack_min(void)
+{
+	return g_stack_slack_min;
+}
+
+void uml_nt_stack_slack_probe(const char *at_fn)
+{
+	unsigned long long sbase, slim, rsp, slack;
+
+	__asm__ volatile("mov %%gs:0x08, %0" : "=r"(sbase));
+	__asm__ volatile("mov %%gs:0x10, %0" : "=r"(slim));
+	rsp = (unsigned long long)(uintptr_t)&sbase;
+	if (slim == 0 || rsp <= slim)
+		return;
+	slack = rsp - slim;
+	if (slack < g_stack_slack_min)
+		g_stack_slack_min = slack;
+	if (slack < 16384ULL && g_stack_slack_n < 32) {
+		g_stack_slack_n++;
+		os_info("[stub-stack] min_slack=%llu at_fn=%s slack=%llu "
+			"rsp=0x%llx base=0x%llx limit=0x%llx\n",
+			g_stack_slack_min, at_fn != NULL ? at_fn : "?",
+			slack, rsp, sbase, slim);
+	}
+}
+
 void stack_protections(unsigned long address)
 {
 	/* Upstream: mprotect the IRQ stack non-exec/no-access guards. The

@@ -258,6 +258,9 @@ int uml_nt_ca_margin_inside(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 int uml_nt_stack_grow(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 		      unsigned long long addr, unsigned long long rsp,
 		      struct uml_nt_fault_plan *plan);
+/* S487 (iii): every refusal above is counted, so a 0xC00000FD death can say
+ * whether a grow was refused at all. */
+extern unsigned long uml_nt_stack_grow_refused;
 
 /* Shelley 168: grow the stack at ANSWER time, before any exception can
  * need a dispatcher frame on it. Returns 1 = grew (the plan carries the

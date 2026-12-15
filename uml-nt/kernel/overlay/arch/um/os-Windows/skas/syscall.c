@@ -2765,6 +2765,12 @@ static unsigned long long sys_execve(struct uml_nt_stub_conn *c,
 	{
 		int st0 = (int)uml_nt_console_gate.stage;
 
+		/* S487 (1): the conn doing the exec is the only thing that knows
+		 * whether the birth belongs to the login chain — record it before
+		 * the kernel builds the new mm (the birth applies it in
+		 * uml_nt_fork_seed). */
+		uml_nt_exec_source_note(uml_nt_conn_is_login(c),
+					(int)c->chain_login, (int)c->pid);
 		uml_nt_exec_path_set(path);
 		/* S486 (2): the stage machine's move, with the conn that caused it.
 		 * Task 486's hypothesis H says the conn that becomes bash does not
@@ -2784,6 +2790,9 @@ static unsigned long long sys_execve(struct uml_nt_stub_conn *c,
 		exec_pending = 1;
 		return 0; /* the guest caller no longer exists */
 	}
+	/* S487 (1): a failed exec must not leave a chain claim armed for a
+	 * later birth that never came from this conn. */
+	uml_nt_exec_source_clear();
 	os_info("[syscall] execve(%s): failed rc=%d\n", path, rc);
 	return (unsigned long long)(long long)rc;
 
@@ -4367,6 +4376,10 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 	s->halt = (int)d->halt; s->retval = (long long)d->retval;
 	const unsigned long long *a = s->args;
 	unsigned long long nr = s->regs.rax;
+
+	/* S487 (iii): the handler runs on THIS thread's stack; if it is near its
+	 * guard page, the next deep call is the 0xC00000FD. Once per round. */
+	uml_nt_stack_slack_probe("uml_nt_syscall_handle");
 
 	/* S466: before the read is served, remember what the destination buffer
 	 * held. Reads go through the real tty path, so comparing this with the

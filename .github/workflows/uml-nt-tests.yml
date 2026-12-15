@@ -65,6 +65,11 @@ jobs:
           bash uml-nt/tests/test_diag485.sh
           # S486: the instrument must not be blind where the answer lives.
           bash uml-nt/tests/test_diag486.sh
+          # S487: the two real fixes (chain inherited by the exec birth, the arm
+          # point moved to the gate's park) and the stack numbers on c00000fd.
+          bash uml-nt/tests/test_exec_chain_inherit.sh
+          bash uml-nt/tests/test_arm_point_nr.sh
+          bash uml-nt/tests/test_stub_stack.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -156,6 +161,8 @@ jobs:
             uml-nt/tests/test_resume.sh uml-nt/tests/test_guard.sh \
             uml-nt/tests/test_feedgate.sh uml-nt/tests/test_feed_arm.sh \
             uml-nt/tests/test_diag485.sh uml-nt/tests/test_diag486.sh \
+            uml-nt/tests/test_exec_chain_inherit.sh \
+            uml-nt/tests/test_arm_point_nr.sh uml-nt/tests/test_stub_stack.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
