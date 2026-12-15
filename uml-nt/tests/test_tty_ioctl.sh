@@ -30,7 +30,7 @@ int main(void)
 
 	/* TCGETS: a cooked console with the console's own erase character */
 	memset(buf, 0xa5, sizeof(buf));
-	n = uml_nt_tty_ioctl_fill(&m, UML_NT_TCGETS, NULL, buf, sizeof(buf));
+	n = uml_nt_tty_ioctl_fill(&m, UML_NT_TCGETS, NULL, buf, sizeof(buf), 90);
 	CHECK(n == UML_NT_TERMIOS_SIZE);
 	CHECK(w0(buf + 0) & UML_NT_T_I_ICRNL);
 	CHECK(w0(buf + 0) & UML_NT_T_I_IXON);
@@ -47,23 +47,42 @@ int main(void)
 	CHECK(cc[1 + UML_NT_T_VTIME_IDX] == 0);
 
 	/* the window and the process group */
-	n = uml_nt_tty_ioctl_fill(&m, UML_NT_TIOCGWINSZ, NULL, buf, sizeof(buf));
+	n = uml_nt_tty_ioctl_fill(&m, UML_NT_TIOCGWINSZ, NULL, buf, sizeof(buf), 90);
 	CHECK(n == 8);
 	CHECK(((unsigned short *)buf)[0] == 24);
 	CHECK(((unsigned short *)buf)[1] == 80);
-	n = uml_nt_tty_ioctl_fill(&m, UML_NT_TIOCGPGRP, NULL, buf, sizeof(buf));
+	/* S497: TIOCGPGRP must answer a REAL process group. Answering 0 is the
+	 * lie that made bash stop itself: initialize_job_control() compares this
+	 * answer with its own pgrp and calls killpg(shell_pgrp, SIGTTIN) on a
+	 * mismatch ([sig-src] from=93(bash) to=90 type=2 code=0). Before any
+	 * TIOCSPGRP, the foreground pgrp IS the caller's. */
+	n = uml_nt_tty_ioctl_fill(&m, UML_NT_TIOCGPGRP, NULL, buf, sizeof(buf), 90);
 	CHECK(n == 4);
+	CHECK(*(const int *)buf == 90);
+	CHECK(*(const int *)buf != 0);
+	/* ... and a TIOCSPGRP is remembered, so the read-back agrees with it */
+	{
+		int want = 4242;
+
+		memcpy(buf, &want, 4);
+		CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TIOCSPGRP, buf, buf,
+					     sizeof(buf), 90) == 0);
+		memset(buf, 0, sizeof(buf));
+		CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TIOCGPGRP, NULL, buf,
+					     sizeof(buf), 90) == 4);
+		CHECK(*(const int *)buf == 4242);
+	}
 
 	/* the writes are accepted with nothing to return */
-	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TCSETS, buf, buf, sizeof(buf)) == 0);
-	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TCSETSF, buf, NULL, sizeof(buf)) == 0);
-	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TCFLSH, NULL, NULL, sizeof(buf)) == 0);
-	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TIOCSPGRP, NULL, buf, sizeof(buf)) == 0);
+	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TCSETS, buf, buf, sizeof(buf), 90) == 0);
+	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TCSETSF, buf, NULL, sizeof(buf), 90) == 0);
+	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TCFLSH, NULL, NULL, sizeof(buf), 90) == 0);
+	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TIOCSPGRP, NULL, buf, sizeof(buf), 90) == 0);
 
 	/* and something alien is still not ours */
-	CHECK(uml_nt_tty_ioctl_fill(&m, 0xdeadbeefu, NULL, buf, sizeof(buf)) == -1);
+	CHECK(uml_nt_tty_ioctl_fill(&m, 0xdeadbeefu, NULL, buf, sizeof(buf), 90) == -1);
 	/* a buffer too small is refused, not overrun */
-	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TCGETS, NULL, buf, 8) == -1);
+	CHECK(uml_nt_tty_ioctl_fill(&m, UML_NT_TCGETS, NULL, buf, 8, 90) == -1);
 
 	/* S81: the set STICKS. Debian's glibc tcsetattr() is
 	 * TCGETS -> TCSETS -> TCGETS and calls a set that did not take effect an
@@ -76,7 +95,7 @@ int main(void)
 
 		memset(&m2, 0, sizeof(m2));
 		CHECK(uml_nt_tty_ioctl_fill(&m2, UML_NT_TCGETS, NULL, want,
-					    sizeof(want)) == UML_NT_TERMIOS_SIZE);
+					    sizeof(want), 90) == UML_NT_TERMIOS_SIZE);
 		/* what agetty's termio_final asks for: cooked, ECHO on, IXON,
 		 * CS8 | CREAD | HUPCL | B9600 */
 		wset(want, 0, UML_NT_T_I_ICRNL | UML_NT_T_I_IXON | 0x1000u /* IXOFF */);
@@ -86,33 +105,33 @@ int main(void)
 			      UML_NT_T_L_ECHO | UML_NT_T_L_ECHOE |
 			      UML_NT_T_L_ECHOK | 0x800u /* ECHOKE */);
 		CHECK(uml_nt_tty_ioctl_fill(&m2, UML_NT_TCSETS, want, NULL,
-					    sizeof(want)) == 0);
+					    sizeof(want), 90) == 0);
 		/* the read-back must be the request, byte for byte */
 		memset(back, 0xa5, sizeof(back));
 		CHECK(uml_nt_tty_ioctl_fill(&m2, UML_NT_TCGETS, NULL, back,
-					    sizeof(back)) == UML_NT_TERMIOS_SIZE);
+					    sizeof(back), 90) == UML_NT_TERMIOS_SIZE);
 		CHECK(memcmp(back, want, sizeof(want)) == 0);
 		/* and a raw-mode set (agetty's prompt time) sticks the same way */
 		wset(want, 12, 0);		/* c_lflag = 0: no ECHO, no ICANON */
 		wset(want, 0, 0);
 		CHECK(uml_nt_tty_ioctl_fill(&m2, UML_NT_TCSETS, want, NULL,
-					    sizeof(want)) == 0);
+					    sizeof(want), 90) == 0);
 		CHECK(uml_nt_tty_ioctl_fill(&m2, UML_NT_TCGETS, NULL, back,
-					    sizeof(back)) == UML_NT_TERMIOS_SIZE);
+					    sizeof(back), 90) == UML_NT_TERMIOS_SIZE);
 		CHECK(memcmp(back, want, sizeof(want)) == 0);
 		/* TCSETSW/TCSETSF remember too */
 		wset(want, 12, UML_NT_T_L_ICANON);
 		CHECK(uml_nt_tty_ioctl_fill(&m2, UML_NT_TCSETSF, want, NULL,
-					    sizeof(want)) == 0);
+					    sizeof(want), 90) == 0);
 		CHECK(uml_nt_tty_ioctl_fill(&m2, UML_NT_TCGETS, NULL, back,
-					    sizeof(back)) == UML_NT_TERMIOS_SIZE);
+					    sizeof(back), 90) == UML_NT_TERMIOS_SIZE);
 		CHECK(memcmp(back, want, sizeof(want)) == 0);
 		/* an unreadable input buffer changes nothing and does not lie */
 		wset(back, 12, 0xdeadbeefu);
 		CHECK(uml_nt_tty_ioctl_fill(&m2, UML_NT_TCSETS, NULL, NULL,
-					    sizeof(want)) == 0);
+					    sizeof(want), 90) == 0);
 		CHECK(uml_nt_tty_ioctl_fill(&m2, UML_NT_TCGETS, NULL, back,
-					    sizeof(back)) == UML_NT_TERMIOS_SIZE);
+					    sizeof(back), 90) == UML_NT_TERMIOS_SIZE);
 		CHECK(w0(back + 12) == UML_NT_T_L_ICANON);
 	}
 
@@ -126,7 +145,12 @@ EOF
 S="$HERE/../kernel/overlay/arch/um/os-Windows/skas/syscall.c"
 grep -q "uml_nt_tty_ioctl_fill(&c->tty_model" "$S" \
 	|| { echo "FAIL: the ioctl path does not consult this conn's model"; exit 1; }
-grep -q 'uml_nt_uacc_walk(c->mm, uml_boot.physmem_base, a\[2\]' "$S" \
+grep -q 'uml_nt_uacc_walk(c->mm,' "$S" \
 	|| { echo "FAIL: the TCSETS argument is never read, so nothing can be remembered"; exit 1; }
+grep -q 'uml_boot.physmem_base, a\[2\]' "$S" \
+	|| { echo "FAIL: the ioctl argument buffer is not the guest's a[2]"; exit 1; }
+# S497: the foreground pgrp the console answers is a real one
+grep -q 'uml_nt_sig_task_pgrp()' "$S" \
+	|| { echo "FAIL: TIOCGPGRP does not answer the caller's pgrp"; exit 1; }
 echo "tty_ioctl: the syscall path consults it"
 echo "tty_ioctl: a set sticks — the read-back is what was asked for"

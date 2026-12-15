@@ -1136,9 +1136,20 @@ static int signal_check_common(struct uml_nt_stub_conn *c, int served)
 
 	if (had_work) {
 		static int sigexit_n;
+		int dequeued, delivered;
 
 		uml_nt_sig_masks(&pr_after, &sh_after);
-		if (sigexit_n < 12) {
+		dequeued = uml_nt_exit_sig_dequeued(
+			(int)((sh_before | pr_before) != 0),
+			(int)((sh_after | pr_after) != 0));
+		delivered = (int)(REGS_IP(regs->gp) != rip_before);
+		/* S497: only the events that ANSWER something spend the budget.
+		 * A lone TIF_NEED_RESCHED on systemd's own rounds ate all twelve
+		 * lines of the first referee run, so the login chain's work
+		 * point was invisible in the very log that needed it. The three
+		 * that matter: the pre-service point ran (served=0), a bit was
+		 * DEQUEUED, or a signal was DELIVERED. */
+		if ((served == 0 || dequeued || delivered) && sigexit_n < 16) {
 			sigexit_n++;
 			os_info("[sig-exit] tid=%d pid=%lu served=%d cmd=%u "
 				"ip=0x%llx shared 0x%llx->0x%llx priv "
@@ -1147,11 +1158,7 @@ static int signal_check_common(struct uml_nt_stub_conn *c, int served)
 				uml_nt_sig_task_pid(),
 				(unsigned long)c->pid, served, (unsigned)d->cmd,
 				rip_before, sh_before, sh_after,
-				pr_before, pr_after,
-				uml_nt_exit_sig_dequeued(
-					(int)((sh_before | pr_before) != 0),
-					(int)((sh_after | pr_after) != 0)),
-				(int)(REGS_IP(regs->gp) != rip_before),
+				pr_before, pr_after, dequeued, delivered,
 				uml_nt_sig_work_flags() ? 1 : 0);
 		}
 	}

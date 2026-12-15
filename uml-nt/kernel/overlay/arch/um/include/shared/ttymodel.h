@@ -74,6 +74,15 @@ struct uml_nt_winsize {
 struct uml_nt_tty_model {
 	unsigned char termios[UML_NT_TERMIOS_SIZE];
 	int valid;
+	/* S497: the FOREGROUND process group. Answering 0 here ("no job
+	 * control on this console") is a lie the guest can act on: bash's
+	 * initialize_job_control() compares TIOCGPGRP's answer with its own
+	 * pgrp, and on a mismatch does `killpg(shell_pgrp, SIGTTIN)` to stop
+	 * itself — referee 497 caught exactly that ([sig-src]
+	 * from=93(bash) to=90 sig=21 type=2 code=0 via=send_signal_locked,
+	 * right after ioctl(0x540f)). A console HAS a foreground pgrp: it is
+	 * the reader's own, until somebody sets one with TIOCSPGRP. */
+	int pgrp;
 };
 
 /* per-conn storage in the stub conn is zeroed at birth: no memset needed */
@@ -113,7 +122,8 @@ static inline void uml_nt_tty_model_init(struct uml_nt_tty_model *m,
 static inline int uml_nt_tty_ioctl_fill(struct uml_nt_tty_model *m,
 					unsigned int req,
 					const unsigned char *in,
-					unsigned char *out, unsigned len)
+					unsigned char *out, unsigned len,
+					int caller_pgrp)
 {
 	int i;
 
@@ -155,12 +165,19 @@ static inline int uml_nt_tty_ioctl_fill(struct uml_nt_tty_model *m,
 			out[i] = ((unsigned char *)&ws)[i];
 		return (int)sizeof(ws);
 	}
-	case UML_NT_TIOCGPGRP:
+	case UML_NT_TIOCGPGRP: {
+		/* S497: the truth. The foreground pgrp is the one a guest set
+		 * with TIOCSPGRP, or — until then — the caller's own, which is
+		 * what a session leader expects to read back. Answering 0 made
+		 * bash stop itself with SIGTTIN (see the struct comment). */
+		int p = (m != 0 && m->pgrp != 0) ? m->pgrp : caller_pgrp;
+
 		if (out == 0 || len < 4)
 			return -1;
 		for (i = 0; i < 4; i++)
-			out[i] = 0;		/* no job control on this console */
+			out[i] = ((unsigned char *)&p)[i];
 		return 4;
+	}
 	case UML_NT_FIONREAD:
 		if (out == 0 || len < 4)
 			return -1;
@@ -168,8 +185,14 @@ static inline int uml_nt_tty_ioctl_fill(struct uml_nt_tty_model *m,
 			out[i] = 0;		/* nothing buffered here */
 		return 4;
 	/* flushes and the rest of the writes: accepted, nothing to return */
-	case UML_NT_TCFLSH:
 	case UML_NT_TIOCSPGRP:
+		/* S497: remember the foreground pgrp the guest asked for, so
+		 * the next TIOCGPGRP answers it (a job-control shell that sets
+		 * a foreground job and reads it back must see its own value). */
+		if (m != 0 && in != 0)
+			__builtin_memcpy(&m->pgrp, in, 4);
+		return 0;
+	case UML_NT_TCFLSH:
 	case UML_NT_TIOCSWINSZ:
 		return 0;
 	}

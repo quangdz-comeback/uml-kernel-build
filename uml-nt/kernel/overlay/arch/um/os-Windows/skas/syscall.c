@@ -192,6 +192,15 @@ int uml_nt_sig_task_pid(void)
 	return current != NULL ? (int)current->pid : -1;
 }
 
+/* S497: the caller's process group number — what TIOCGPGRP must answer when
+ * nothing has set a foreground pgrp on the console yet. */
+int uml_nt_sig_task_pgrp(void)
+{
+	if (current == NULL)
+		return 0;
+	return pid_vnr(task_pgrp(current));
+}
+
 void uml_nt_sig_masks(unsigned long long *priv, unsigned long long *shared)
 {
 	*priv = 0;
@@ -5197,15 +5206,32 @@ void uml_nt_syscall_handle(struct uml_nt_stub_conn *c,
 			const unsigned char *tin = NULL;
 			int tn;
 
-			if ((a[1] == UML_NT_TCSETS || a[1] == UML_NT_TCSETSW ||
-			     a[1] == UML_NT_TCSETSF) &&
-			    uml_nt_uacc_walk(c->mm, uml_boot.physmem_base, a[2],
-					     UML_NT_TERMIOS_SIZE, (char *)ttyin,
-					     UML_NT_UACC_FROM_GUEST) >= 0)
-				tin = ttyin;
+			{
+				/* TIOCSPGRP carries 4 bytes, the termios
+				 * setters 40 — read exactly what the request
+				 * means (a 40-byte walk off a 4-byte int can
+				 * cross into an unmapped page and EFAULT). */
+				unsigned int need =
+					(a[1] == UML_NT_TIOCSPGRP) ? 4u :
+					UML_NT_TERMIOS_SIZE;
+
+				if ((a[1] == UML_NT_TCSETS ||
+				     a[1] == UML_NT_TCSETSW ||
+				     a[1] == UML_NT_TCSETSF ||
+				     a[1] == UML_NT_TIOCSPGRP) &&
+				    uml_nt_uacc_walk(c->mm,
+						     uml_boot.physmem_base, a[2],
+						     need, (char *)ttyin,
+						     UML_NT_UACC_FROM_GUEST) >= 0)
+					tin = ttyin;
+			}
+			/* S497: TIOCGPGRP answers the caller's pgrp until a
+			 * TIOCSPGRP sets one — answering 0 made bash stop
+			 * itself with SIGTTIN (the sender [sig-src] named). */
 			tn = uml_nt_tty_ioctl_fill(&c->tty_model, (unsigned)a[1],
 						   tin, ttybuf,
-						   (unsigned)sizeof(ttybuf));
+						   (unsigned)sizeof(ttybuf),
+						   uml_nt_sig_task_pgrp());
 
 			if (tn >= 0) {
 				static int tty_once;

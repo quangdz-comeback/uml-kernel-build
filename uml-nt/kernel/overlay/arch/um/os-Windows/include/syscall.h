@@ -1016,6 +1016,7 @@ int uml_nt_signal_check_pre(struct uml_nt_stub_conn *c);
  * headers. See sigexit_model.h for the rule they enforce. */
 unsigned uml_nt_sig_work_flags(void);
 int uml_nt_sig_task_pid(void);
+int uml_nt_sig_task_pgrp(void);
 void uml_nt_sig_masks(unsigned long long *priv, unsigned long long *shared);
 
 /* S4d: publish one plan op into the conn's stub slot (the static
