@@ -93,3 +93,17 @@ awk '/uml_nt_exec_path_is_shell\(g_exec_path\)/,/uml_nt_fork_watch_open\(\);/' "
 	|| { echo "FAIL: the fork window does not open at stage 3"; exit 1; }
 
 echo "erestartsys: the return path translates -ERESTARTSYS for every syscall"
+
+# ---- 5. S494: the sig=0 contradiction is named, and a stale flag is cleared ----
+awk '/^static unsigned long long call_vfs\(/,/^}/' "$S" > "$TMP/w"
+grep -q 'tp=%d ' "$TMP/w" || { echo "FAIL: [restart] does not print tp"; exit 1; }
+grep -q 'tif_sig=%d pending0=0x%llx fatal=%d' "$TMP/w" \
+	|| { echo "FAIL: [restart] does not separate the TIF flag from the mask"; exit 1; }
+grep -q 'TIF_SIGPENDING' "$TMP/w" || { echo "FAIL: no thread-info flag"; exit 1; }
+grep -q 'fatal_signal_pending' "$TMP/w" || { echo "FAIL: no fatal check"; exit 1; }
+# the stale-flag repair is guarded by an EMPTY mask (never clears a real signal)
+grep -q 'if (tif != 0 && p0 == 0)' "$TMP/w" \
+	|| { echo "FAIL: the stale-flag fix is not guarded"; exit 1; }
+grep -q 'recalc_sigpending()' "$TMP/w" \
+	|| { echo "FAIL: no recalc_sigpending"; exit 1; }
+echo "erestartsys: a stale TIF_SIGPENDING is named and refreshed, never a real signal"

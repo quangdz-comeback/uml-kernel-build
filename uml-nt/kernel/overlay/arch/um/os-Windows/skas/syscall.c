@@ -207,12 +207,38 @@ static unsigned long long call_vfs(struct uml_nt_stub_conn *c,
 		}
 		r = uml_nt_restart_action((long long)ret, pending, handled,
 					  restarts, 4);
+		/* S494 (1): -ERESTARTSYS with sig=0 is a contradiction — do_wait
+		 * only answers it when a signal is pending. Say which half is
+		 * lying: the TIF flag (a stale bit the signal path never cleared)
+		 * or the mask (real signals). pending0 is the raw bit mask. */
 		if (restart_n < 16) {
+			unsigned long long p0 = 0;
+			int tif = 0, fatal = 0;
+
+			if (current != NULL) {
+				p0 = (unsigned long long)
+					current->pending.signal.sig[0];
+				tif = test_tsk_thread_flag(current,
+							   TIF_SIGPENDING) ? 1 : 0;
+				fatal = fatal_signal_pending(current) ? 1 : 0;
+			}
 			restart_n++;
 			os_info("[restart] pid=%d nr=%llu ret=%lld sig=%d "
-				"handler=%d action=%d restarts=%d\n",
+				"handler=%d action=%d restarts=%d tp=%d "
+				"tif_sig=%d pending0=0x%llx fatal=%d\n",
 				(int)c->pid, nr, (long long)ret, sig, handled,
-				(int)r, restarts);
+				(int)r, restarts, pending, tif, p0, fatal);
+			/* S494 (1) fix: tif set with an EMPTY pending mask is a
+			 * stale flag — every blocking syscall then restarts forever
+			 * on a signal that does not exist. recalc_sigpending() is
+			 * Linux's own answer (it clears the flag when nothing is
+			 * pending) and is a no-op when something really is. */
+			if (tif != 0 && p0 == 0) {
+				recalc_sigpending();
+				os_info("[restart] pid=%d nr=%llu "
+					"tif-stale refreshed (pending0=0)\n",
+					(int)c->pid, nr);
+			}
 		}
 		if (r == UML_NT_RESTART_PASS)
 			return ret;	/* not -ERESTARTSYS: nothing to do */

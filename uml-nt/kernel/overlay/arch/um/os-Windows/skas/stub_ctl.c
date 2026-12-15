@@ -12652,6 +12652,51 @@ static unsigned pid_of(struct uml_nt_stub_conn *c)
 						    (unsigned)c->pid;
 }
 
+/* S494 (2): does the child of this conn ever get a ROUND? children=1 zombies=0
+ * said the child exists and is alive; "alive" can still mean "never scheduled",
+ * and those are different bugs (conn birth vs. scheduling). rounds comes from the
+ * child conn's own request sequence — the number of rounds the kernel published
+ * to its stub — so 0 is unambiguous. */
+static void uml_nt_child_state(struct uml_nt_stub_conn *c, unsigned pid)
+{
+	struct task_struct *p;
+	int n = 0;
+
+	for_each_process(p) {
+		struct uml_nt_stub_conn *pc = NULL;
+		unsigned long long rounds = 0;
+		int parked = 0;
+		long last_nr = -1;
+
+		if (p == current || p->real_parent == NULL)
+			continue;
+		if ((unsigned)p->real_parent->pid != pid)
+			continue;
+		if (p->mm != NULL)
+			pc = ((struct mm_id *)&p->mm->context.id)->nt_conn;
+		if (pc != NULL && pc != c && pc->dead_magic != UML_NT_CONN_DEAD) {
+			rounds = pc->d != NULL ? pc->d->req_seq : 0;
+			last_nr = (long)pc->last_nr;
+			parked = (pc->last_nr == 7 || pc->last_nr == 23 ||
+				  pc->last_nr == 270 || pc->last_nr == 271 ||
+				  pc->last_nr == 0) ? 1 : 0;
+		}
+		if (n < 8) {
+			n++;
+			os_info("[child-state] pid=%d state=%c conn=%d "
+				"parked=%d last_nr=%ld rounds=%llu ppid=%d "
+				"cmd=%s\n", (int)p->pid,
+				task_state_to_char(p),
+				pc != NULL ? (int)pc->pid : -1, parked,
+				last_nr, rounds, (int)p->real_parent->pid,
+				p->comm);
+		}
+	}
+	if (n == 0)
+		os_info("[child-state] pid=%d verdict=no_child rounds=0\n",
+			(int)pid);
+}
+
 void uml_nt_wait4_note(struct uml_nt_stub_conn *c, const unsigned long long *a,
 		       long long ret)
 {
@@ -12680,6 +12725,16 @@ void uml_nt_wait4_note(struct uml_nt_stub_conn *c, const unsigned long long *a,
 			(int)c->pid, (long long)target,
 			(unsigned long long)a[1], ret, children, zombies,
 			g_wait4_total, (int)c->task_backed, (int)pid);
+	}
+	/* S494 (2): every 500 waits of this conn, say whether the child it is
+	 * waiting for ever ran (cap 16 dumps). */
+	if ((g_wait4_total % 500) == 0) {
+		static int child_dump_n;
+
+		if (child_dump_n < 16) {
+			child_dump_n++;
+			uml_nt_child_state(c, pid);
+		}
 	}
 	if (children != 0)
 		return;
