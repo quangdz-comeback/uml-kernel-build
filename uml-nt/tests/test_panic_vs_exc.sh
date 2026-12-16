@@ -33,6 +33,7 @@ grep -q 'g_lp.line\[g_lp.n % 8\]' "$U" || { echo "FAIL: the ring is not 8 deep";
 grep -q 'scan_snprintf(dl, sizeof(dl),' "$S" || { echo "FAIL: [decode] not one line"; exit 1; }
 # 551 replaced the fatal give-up with a page-local resync
 grep -q '\[sweep\] resync ' "$S" || { echo "FAIL: no resync"; exit 1; }
-grep -q 'run_l0 >= 8' "$S" || { echo "FAIL: give-up is not 8 deep"; exit 1; }
+# 551: a page's worth of unbreakable bytes (32) before the resync
+grep -q 'run_l0 >= 32' "$S" || { echo "FAIL: give-up is not 32 deep"; exit 1; }
 
 echo "panic_vs_exc: exc=0/1 names the caller, the last 8 lines are kept, decode is one line and gives up"
