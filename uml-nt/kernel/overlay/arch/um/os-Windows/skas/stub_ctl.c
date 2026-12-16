@@ -2388,6 +2388,17 @@ static unsigned g_view_rwx_n;
 static struct { unsigned long long va, len; unsigned wanted, applied; } g_view_last[64];
 static unsigned g_view_at;
 
+static int uml_nt_viewprot_on(void)
+{
+	static int m = -1;
+
+	if (m >= 0)
+		return m;
+	m = uml_nt_boot_flag("uml_nt_viewprot", 1);
+	os_info("[view-prot] lever uml_nt_viewprot=%d\n", m);
+	return m;
+}
+
 static unsigned uml_nt_view_prot(struct uml_nt_stub_conn *c,
 				 unsigned long long va, unsigned long long len,
 				 unsigned want)
@@ -2397,6 +2408,8 @@ static unsigned uml_nt_view_prot(struct uml_nt_stub_conn *c,
 	int pf;
 
 	if (c == NULL || c->mm == NULL)
+		return want;
+	if (!uml_nt_viewprot_on())	/* S532 (3): bisect lever */
 		return want;
 	v = uml_nt_vma_find(c->mm, va);
 	if (v == NULL || !(v->flags & UML_NT_VMA_FILE))
@@ -14761,6 +14774,17 @@ void uml_nt_death_map_dump(void)
 	/* S525 (2): does any XCWR record exist, and did the page change?
 	 * "no writer seen" plus "the bytes differ from the file" is the proof
 	 * that the write went around our hook (a direct view/memcpy). */
+	/* S532 (2): THE FAULT, not just the rip: the exception code and the
+	 * ADDRESS it touched are what separate "read through a stale pointer"
+	 * from "the instruction itself is bad", and the registers say which
+	 * pointer it was. */
+	os_info("[death-fault] code=%08llx addr=0x%llx rip=0x%llx rsp=0x%llx "
+		"rax=0x%llx rbx=0x%llx rcx=0x%llx rdx=0x%llx rsi=0x%llx "
+		"rdi=0x%llx flags=0x%llx\n",
+		(unsigned long long)c->d->unowned_code, c->d->unowned_addr,
+		c->d->unowned_rip, c->d->unowned_rsp, c->d->regs.rax,
+		c->d->regs.rbx, c->d->regs.rcx, c->d->regs.rdx,
+		c->d->regs.rsi, c->d->regs.rdi, c->d->unowned_flags);
 	uml_nt_xcwr_at_death(rip);
 	uml_nt_view_prot_at_death((void *)c, rip);
 	{
@@ -14875,6 +14899,10 @@ const char *uml_nt_vma_class(void *conn, unsigned long long rip)
 	v = uml_nt_vma_find(c->mm, rip);
 	if (v == NULL)
 		return "outside";
+	/* S532 (4): the kernel's own image is not a guest ELF text — the label
+	 * must not say "elf-text" for 0x60020000..0x60060000 (531's death). */
+	if (v->start >= 0x60000000ull && v->start < 0x61000000ull)
+		return "kernel-image";
 	if (uml_nt_imgwatch_is_image(c, v->run_off))
 		return "elf-text";
 	if (v->flags & UML_NT_VMA_FILE) {

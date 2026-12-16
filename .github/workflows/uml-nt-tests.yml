@@ -171,6 +171,9 @@ jobs:
           # S531: the early-death class must leave a tail, a self-minidump run
           # and the launcher's own exit numbers — and WER must cover both.
           bash uml-nt/tests/test_early_death.sh
+          # S532: the fault's code/address/registers, the viewprot bisect lever,
+          # and the kernel-image label.
+          bash uml-nt/tests/test_death_fault.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -296,6 +299,7 @@ jobs:
             uml-nt/tests/test_ptload_prot.sh \
             uml-nt/tests/test_view_prot.sh \
             uml-nt/tests/test_early_death.sh \
+            uml-nt/tests/test_death_fault.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
