@@ -2446,47 +2446,24 @@ int uml_nt_fmap_prot_for(int pid, unsigned long long off)
 int uml_nt_fmap_prot_for_run(int pid, unsigned long long va, unsigned long long len)
 {
 	struct uml_nt_fmap *m = fmap_for_pid(pid, va);
-	int i, prot = 0, has_x = 0, has_w = 0, has_r = 0;
+	unsigned long long off;
+	int pr;
 
 	if (m == NULL || m->nseg <= 0)
 		return 0;
-	for (i = 0; i < m->nseg; i++) {
-		unsigned long long seg_off;
-		int pr;
-
-		/* the run's file span in this record's coordinates */
-		seg_off = m->file_off + (va - m->start);
-		pr = uml_nt_elfpt_prot_from_segments(
-			(const struct uml_nt_elfpt_seg *)&m->seg[i], 1,
-			seg_off);
-		(void)seg_off;
-		if (pr == 0)
-			continue;
-		if (pr == UML_NT_PAGE_EXECUTE_READ ||
-		    pr == UML_NT_PAGE_EXECUTE_READWRITE)
-			has_x = 1;
-		if (pr == UML_NT_PAGE_READWRITE ||
-		    pr == UML_NT_PAGE_EXECUTE_READWRITE)
-			has_w = 1;
-		has_r = 1;
-	}
-	/* fall back to the per-offset answer when the segment scan saw nothing */
-	if (!has_r && !has_x && !has_w)
-		return uml_nt_fmap_prot_for(pid, m->file_off + (va - m->start));
-	if (has_x && has_w) {
+	off = m->file_off + (va - m->start);
+	/* S549: the union lives in the model (host-testable), so a green test
+	 * means the behaviour, not the shape. */
+	pr = uml_nt_elfpt_prot_for_span(
+		(const struct uml_nt_elfpt_seg *)m->seg, m->nseg, off, len);
+	if (pr == 0x40 && len != 0) {
 		static int ux_said;
 
 		if (ux_said++ < 8)
 			os_info("[view-prot] union-xw=1 why=cannot-split "
 				"va=0x%llx len=0x%llx\n", va, len);
-		return UML_NT_PAGE_EXECUTE_READWRITE;
 	}
-	(void)has_r;
-	if (has_x)
-		return UML_NT_PAGE_EXECUTE_READ;	/* RX beats R */
-	if (has_w)
-		return UML_NT_PAGE_READWRITE;
-	return UML_NT_PAGE_READONLY;
+	return pr;
 }
 
 /* S529: file offset of a VA in a recorded mapping (1 = found). */

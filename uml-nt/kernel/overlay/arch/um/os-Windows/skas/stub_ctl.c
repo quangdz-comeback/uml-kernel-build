@@ -2466,6 +2466,18 @@ static unsigned uml_nt_view_prot(struct uml_nt_stub_conn *c,
 			"rwx=%d\n", v->run_off, va, len, foff, want, pf,
 			(int)c->pid, (int)c->d->cmd,
 			pf == UML_NT_PAGE_EXECUTE_READWRITE ? 1 : 0);
+	/* S549 (2): NEVER TAKE AWAY X THE CALLER ASKED FOR. 548 applied 0x2 to a
+	 * run whose caller wanted 0x20 and the guest could no longer execute its
+	 * own text. Wider is survivable; narrower kills the boot — and the log
+	 * says which choice was made. */
+	if ((want & UML_NT_PAGE_EXECUTE_READ) && !(pf & UML_NT_PAGE_EXECUTE_READ)) {
+		static int wk_said;
+
+		if (wk_said++ < 8)
+			os_info("[view-prot] weak=1 why=x-lost applied=0x%x "
+				"want=0x%x va=0x%llx\n", (unsigned)pf, want, va);
+		pf = want;
+	}
 	g_view_last[g_view_at & 63].va = va;
 	g_view_last[g_view_at & 63].len = len;
 	g_view_last[g_view_at & 63].wanted = want;
@@ -2565,8 +2577,9 @@ static void issue_plan_op(struct uml_nt_stub_conn *c,
 		/* S548 (1): the conn that maps the guest image's run is the one whose
 		 * syscall ring explains an early init exit. Named by the run, not by
 		 * a pid that guest pid 1 never has. */
-		if (op->off == 0x19c0000ull && g_img_conn == NULL)
-			g_img_conn = c;
+		if (g_img_conn == NULL && c->d->cmd == 4 &&
+		    op->va >= 0x60000000ull && op->va < 0x62000000ull)
+			g_img_conn = c;	/* S549 (3): no hardcoded run */
 		/* M5.6a root-cause fix — THE APPLY-TIME GUARD of the
 		 * table<->view swap window (dl18 37512134759 named the
 		 * formation class: a store landing in a backing the

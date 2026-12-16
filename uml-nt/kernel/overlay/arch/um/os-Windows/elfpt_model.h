@@ -155,6 +155,52 @@ static inline int uml_nt_elfpt_prot_from_segments(
 	return 0x02;
 }
 
+/* S549: the prot of a SPAN — the union over every segment it overlaps.
+ *
+ * 547/548 asked each segment about the span's FIRST byte only, so a run that
+ * starts in rodata and covers text came back R-only: [view-prot]
+ * wanted=0x20 applied=0x2 — and the guest could no longer execute init.
+ *
+ *   any X in the span   -> 0x20 (0x40 when the span also carries W)
+ *   X and W in one span -> 0x40 (cannot split: one VirtualProtect per run)
+ *   pure R              -> 0x02
+ */
+static inline int uml_nt_elfpt_prot_for_span(
+	const struct uml_nt_elfpt_seg *r, int n,
+	unsigned long long off, unsigned long long len)
+{
+	unsigned long long lo = off, hi = off + len;
+	int i, has_x = 0, has_w = 0;
+
+	if (len == 0)
+		return uml_nt_elfpt_prot_from_segments(r, n, off);
+	for (i = 0; i < n; i++) {
+		if (r[i].end <= r[i].off)
+			continue;
+		if (r[i].end <= lo || r[i].off >= hi)
+			continue;	/* no overlap with the span */
+		/* the bss tail is RW even when the file part is R */
+		if (r[i].bss_to > r[i].bss_from &&
+		    r[i].bss_to > lo && r[i].bss_from < hi)
+			has_w = 1;
+		if (r[i].x && r[i].w)
+			has_x = has_w = 1;
+		else if (r[i].x)
+			has_x = 1;
+		else if (r[i].w)
+			has_w = 1;
+	}
+	if (has_x && has_w)
+		return 0x40;
+	if (has_x)
+		return 0x20;
+	if (has_w)
+		return 0x04;
+	return 0x02;
+}
+
+
+
 /* S529 (2): which segment was picked, for [wprot-seg]. */
 static inline int uml_nt_elfpt_picked(const struct uml_nt_elfpt_seg *r, int n,
 				      unsigned long long off)

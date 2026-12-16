@@ -211,6 +211,8 @@ jobs:
           bash uml-nt/tests/test_prot_run_union.sh
           # S548: the image conn's ring, and 535's window removed.
           bash uml-nt/tests/test_sc_tail_image_conn.sh
+          # S549: the span union by BEHAVIOUR (R+text run -> RX, never R-only).
+          bash uml-nt/tests/test_prot_span_behaviour.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -352,6 +354,7 @@ jobs:
             uml-nt/tests/test_view_prot_named.sh \
             uml-nt/tests/test_prot_run_union.sh \
             uml-nt/tests/test_sc_tail_image_conn.sh \
+            uml-nt/tests/test_prot_span_behaviour.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
