@@ -301,6 +301,12 @@ static void host_rsp_guard(const char *tag)
  * under the top of the stack is where a host call's push lands first. */
 static void stack_commit_witness(void)
 {
+	/* S561: a boot-time witness, once per thread. It used to be callable
+	 * more than once and had no bound of its own. */
+	static __thread int stack_commit_said;
+
+	if (stack_commit_said++)
+		return;
 	unsigned long long sp, run_lo, run_hi, a;
 	unsigned long free_pages = 0, total = 0;
 	unsigned long long first_free = 0, last_free = 0;
@@ -2228,6 +2234,7 @@ static int veh_readable_n(unsigned long long va, unsigned long long len);
  * Bounded (4 pages per boot) so a pointer walking the reservation cannot turn
  * into an unbounded commit loop. */
 static int veh_stack_commits;
+static __thread unsigned veh_stack_lines;	/* S561: [veh-stack] ceiling */
 static LONG veh_host_stack_decide(const EXCEPTION_RECORD *er, const CONTEXT *c)
 {
 	unsigned long long base = __readgsqword(0x08);
@@ -2268,6 +2275,14 @@ static LONG veh_host_stack_decide(const EXCEPTION_RECORD *er, const CONTEXT *c)
 				 (unsigned int)(veh_stack_commits ? 2 : 0);
 		MemoryBarrier();
 	}
+	/* S561: this one only runs on the unowned path (which dies), but a probe
+	 * that CAN repeat must say how often it will: 256 lines, then one
+	 * exhaustion line. */
+	if (veh_stack_lines++ == 256)
+		STUB_DIAG(rb, "%s", "[veh-stack] budget exhausted printed=256 "
+			  "— silence from here\n");
+	else if (veh_stack_lines > 256)
+		return rv;
 	STUB_DIAG(rb, "[veh-stack] code=%x addr=%llx rsp=%llx handled=%d "
 		  "why=%s base=0x%llx limit=0x%llx commits=%d\n",
 		  (unsigned)er->ExceptionCode, addr,

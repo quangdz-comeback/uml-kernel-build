@@ -24,36 +24,26 @@ grep -q 'entries <= VEH_ENTER_MAX_LINES' "$S" \
 grep -q 'veh-enter\] budget exhausted' "$S" \
 	|| { echo "FAIL: [veh-enter] does not announce exhaustion"; exit 1; }
 
-# every other STUB_DIAG site must sit in a function that carries a bound
+# every STUB_DIAG site must sit within a bounded region: a guard within the 40
+# lines above it that names a cap (budget, MAX, an "<= N", a per-event counter,
+# the first+every-64th ratio) — "the function mentions < somewhere" is not a bound
 python3 - "$S" <<'PY'
 import re, sys
-src = open(sys.argv[1]).read().splitlines()
-# split into top-level functions (column-0 "name(" followed by "{")
-funcs, cur, name = [], [], "?"
-for line in src:
-    if re.match(r"^[A-Za-z_].*\(.*\)\s*$", line) or re.match(r"^static .*\(.*\)$", line):
-        if cur:
-            funcs.append((name, cur))
-        name, cur = line.strip(), [line]
-    else:
-        cur.append(line)
-funcs.append((name, cur))
-
-BOUND = re.compile(r"(<=?\s*[0-9]+u?|MAX_LINES|_budget|budget|<=?\s*[A-Z_]+|[0-9]+u?\s*\)|"
-                   r"< [0-9]+|first \+ every|& 63)")
+lines = open(sys.argv[1]).read().splitlines()
+GUARD = re.compile(r"(_budget|budget|MAX_LINES|_max_lines|fa_budget|entries <=|"
+                   r"<= *8\b|< *8\b|& *63u?\b|done_seq *<|_bad *<=|_bad *<|"
+                   r"_lines\+\+|_lines *<=|% *200|_n *< *[0-9]|done_seq|_said)")
+sites = [i for i, l in enumerate(lines) if "STUB_DIAG(" in l]
 bad = []
-for name, body in funcs:
-    text = "\n".join(body)
-    if "STUB_DIAG(" not in text:
-        continue
-    # a site is acceptable when its function mentions any bound expression
-    if BOUND.search(text):
-        continue
-    bad.append(name)
+for i in sites:
+    window = lines[max(0, i - 40):i + 1]
+    if not any(GUARD.search(l) for l in window):
+        bad.append(i + 1)
 if bad:
-    print("FAIL: unbounded diagnostics in: " + ", ".join(bad))
+    print("FAIL: STUB_DIAG without a nearby bound at lines " +
+          ", ".join(str(b) for b in bad))
     sys.exit(1)
-print("ok: every stub diagnostic site carries a bound")
+print(f"ok: all {len(sites)} STUB_DIAG sites sit inside a bound")
 PY
 
 echo "stub_diag_bounded: a fault loop cannot flood the artifact from any stub diag"
