@@ -16,8 +16,10 @@ U="$HERE/../kernel/overlay/arch/um/os-Windows/util.c"
 S="$HERE/../kernel/overlay/arch/um/os-Windows/skas/scan_patch.c"
 A="$HERE/../kernel/overlay/arch/um/os-Windows/start_up.c"
 
-grep -q '\[panic\] why=os_dump_core caller=%p exc=%d' "$U" \
+# 542 split the label into why=%s (panic-at-call-site vs os_dump_core)
+grep -q '\[panic\] why=%s caller=%p exc=%d' "$U" \
 	|| { echo "FAIL: no [panic] with exc"; exit 1; }
+grep -q 'panic-at-call-site' "$U" || { echo "FAIL: no honest label"; exit 1; }
 grep -q 'uml_nt_exc_seen_p' "$A" || { echo "FAIL: no exc accessor"; exit 1; }
 grep -q '\[lastprintk\] %s' "$U" || { echo "FAIL: no [lastprintk]"; exit 1; }
 grep -q 'uml_nt_lastprintk_feed(s, n);' "$U" \

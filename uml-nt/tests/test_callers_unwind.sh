@@ -18,7 +18,8 @@ L="$HERE/../launcher/launcher.c"
 
 # ---- 1. the unwinder ------------------------------------------------
 grep -q '\[callers\] %llu off=0x%llx' "$U" || { echo "FAIL: no [callers]"; exit 1; }
-grep -q '\[callers\] n=%llu (scan=512 qwords' "$U" \
+# 543 appended mods= to the total line
+grep -q 'scan=512 qwords from rsp) mods=%d' "$U" \
 	|| { echo "FAIL: no [callers] total"; exit 1; }
 grep -q 'for (i = 0; i < 512; i++)' "$U" || { echo "FAIL: the scan is not 4 KB"; exit 1; }
 grep -q 'v < base || v >= base + size' "$U" \

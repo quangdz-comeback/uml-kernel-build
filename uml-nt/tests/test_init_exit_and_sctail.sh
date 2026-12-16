@@ -23,7 +23,11 @@ if [ -d "$T" ]; then
 fi
 
 grep -q '\[sc-tail\] %u nr=%llu' "$C" || { echo "FAIL: no [sc-tail] rows"; exit 1; }
-grep -q 'c->sc_total < 16 ?' "$C" || { echo "FAIL: not 16 entries"; exit 1; }
-grep -q '\[sc-tail\] pid=%lu n=%u ring=%u' "$C" || { echo "FAIL: no [sc-tail] header"; exit 1; }
+# 555 raised the tail to 32 and added total=
+grep -q 'c->sc_total < 32 ?' "$C" || { echo "FAIL: not 32 entries"; exit 1; }
+grep -q '\[sc-tail\] pid=%lu n=%u total=%llu ring=%u' "$C" \
+	|| { echo "FAIL: no total"; exit 1; }
+grep -q '\[sc-tail\] pid=%lu n=%u total=%llu ring=%u' "$C" \
+	|| { echo "FAIL: no [sc-tail] header"; exit 1; }
 
 echo "init_exit_and_sctail: the exit code and pid 1's last 16 syscalls are on the log"
