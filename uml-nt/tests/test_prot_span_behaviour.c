@@ -48,6 +48,16 @@ int main(void)
 	s[0].bss_from = 0x800; s[0].bss_to = 0x1000;
 	chk("run with a bss tail", uml_nt_elfpt_prot_for_span(s, 1, 0, 0x1000), 0x04);
 
+	/* libsystemd-shared-252: its last LOAD ends at file model offset
+	 * 0x32fff0, while the loader's writable BSS page is at 0x332000.
+	 * No segment covers that page; 0 tells view_prot to keep the VMA's
+	 * writable protection instead of manufacturing a read-only answer. */
+	s[0].off = 0x313ef0; s[0].end = 0x32fff0;
+	s[0].bss_from = 0x330cc0; s[0].bss_to = 0x32fff0;
+	s[0].x = 0; s[0].w = 1;
+	chk("BSS page beyond every recorded segment",
+	    uml_nt_elfpt_prot_for_span(s, 1, 0x332000, 0x1000), 0);
+
 	printf(fails ? "# FAIL\n" : "# all ok\n");
 	return fails != 0;
 }
