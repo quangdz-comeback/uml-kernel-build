@@ -14815,6 +14815,16 @@ void uml_nt_death_map_dump(void)
 		c->d->unowned_rip, c->d->unowned_rsp, c->d->regs.rax,
 		c->d->regs.rbx, c->d->regs.rcx, c->d->regs.rdx,
 		c->d->regs.rsi, c->d->regs.rdi, c->d->unowned_flags);
+	/* S541 (b): READ THIS BEFORE TRUSTING `rip=`.
+	 *
+	 * `insn_len … .text+0x296: undefined reference to os_info` — the linker's
+	 * own words — puts os_info's call site at insn_len+0x296, which is exactly
+	 * where every [death-map] rip has pointed since 531 (0x60040cd1). The rip
+	 * below is therefore a LOGGING CALL SITE inside the decode loop, not a
+	 * faulting instruction: since 540 we know this class is an ACTIVE PANIC
+	 * ([panic] exc=0), so the rip only records where the thread stood when
+	 * os_dump_core was called. jmpq/(%rdi,%rax,8) there is innocent.
+	 */
 	uml_nt_exc_first_print();	/* S539 (2): the FIRST fault, not the last */
 	uml_nt_xcwr_at_death(rip);
 	uml_nt_view_prot_at_death((void *)c, rip);

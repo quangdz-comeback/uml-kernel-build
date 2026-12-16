@@ -51,3 +51,20 @@ const char *ans_free_live_fake_why(int i)
 {
 	return (i >= 0 && i < FAKE_MAX) ? rec_why[i] : (const char *)0;
 }
+
+/* S541: scan_patch.c is compiled into this harness WITHOUT
+ * -DUML_NT_SCAN_NO_LOG by some tests, so its logging needs a home here —
+ * the same shape the kernel provides. The 541 steer also pinned the offset:
+ * `insn_len … .text+0x296: undefined reference to os_info` is EXACTLY the
+ * death rip (insn_len+0x296), i.e. the rip in [death-map] is os_info's CALL
+ * SITE on the logging path, not a faulting instruction. */
+void os_info(const char *fmt, ...)
+{
+	(void)fmt;
+}
+
+int uml_nt_boot_flag(const char *key, int def)
+{
+	(void)key;
+	return def;
+}
