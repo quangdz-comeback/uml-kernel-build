@@ -2712,6 +2712,8 @@ static void uml_nt_fmap_note_tag(struct uml_nt_stub_conn *c,
 	m->end = start + len;
 	m->file_off = file_off;
 	m->nexec = -1;
+	/* PT_LOADs in a reused slot belong to the previous file. */
+	m->nseg = 0;
 	{
 		unsigned char hdr[64];
 		loff_t pos0 = 0;

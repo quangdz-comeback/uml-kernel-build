@@ -144,6 +144,8 @@ jobs:
           # S512: a mapped file's PF_X PT_LOADs decide what may execute —
           # libc-text vs libc-data vs unknown.
           bash uml-nt/tests/test_execpt.sh
+          # S558: a reused slot never lends ELF segments to a non-ELF map.
+          bash uml-nt/tests/test_fmap_reuse.sh
           # S516: the guest's bytes next to the FILE's bytes at the same offset.
           bash uml-nt/tests/test_file_content.sh
           # S519: the stale-pointer refusal lives at the READ, and the site
@@ -345,6 +347,7 @@ jobs:
             uml-nt/tests/test_resume_rip.sh \
             uml-nt/tests/test_bad_trap.sh \
             uml-nt/tests/test_execpt.sh \
+            uml-nt/tests/test_fmap_reuse.sh \
             uml-nt/tests/test_file_content.sh \
             uml-nt/tests/test_conn_audit.sh \
             uml-nt/tests/test_lazy_file_off.sh \
