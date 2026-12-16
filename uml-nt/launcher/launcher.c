@@ -61,6 +61,66 @@ static void die(const char *what, unsigned long gle)
 	exit(2);
 }
 
+/* S523: BREADCRUMBS + A NAMED HOST FAULT.
+ *
+ * The launcher process IS the kernel's host: rc=139 (SIGSEGV) at ~957 lines,
+ * 3/3 attempts, with no WER dump and nothing in the log but the shell's own
+ * "Segmentation fault" line. So two cheap witnesses, both launcher-side:
+ *
+ *   [lch] phase=… pid=… h=…     one line per startup/teardown step, so a death
+ *                               between two lines names the step it died in
+ *   [lch-fault] code= addr= rip= (module+off) frames=[…]   the OS's own
+ *                               exception record + the return-address stack,
+ *                               printed from a top-level filter BEFORE the
+ *                               process dies (the dump still happens; the filter
+ *                               returns CONTINUE_SEARCH).
+ */
+static HANDLE g_job;	/* S523: declared before its first use in [lch] */
+
+static void lch_phase(const char *phase)
+{
+	fprintf(stderr, "[lch] phase=%s pid=%lu job=%p\n", phase,
+		(unsigned long)GetCurrentProcessId(), g_job);
+	fflush(stderr);
+}
+
+static LONG WINAPI lch_filter(EXCEPTION_POINTERS *ep)
+{
+	void *frames[8];
+	unsigned short n, i;
+	EXCEPTION_RECORD *er = ep != NULL ? ep->ExceptionRecord : NULL;
+	CONTEXT *ctx = ep != NULL ? ep->ContextRecord : NULL;
+
+	fprintf(stderr, "[lch-fault] code=%08lx addr=%p rip=%p rsp=%p rbp=%p\n",
+		er != NULL ? (unsigned long)er->ExceptionCode : 0ul,
+		er != NULL ? er->ExceptionAddress : NULL,
+		ctx != NULL ? (void *)(uintptr_t)ctx->Rip : NULL,
+		ctx != NULL ? (void *)(uintptr_t)ctx->Rsp : NULL,
+		ctx != NULL ? (void *)(uintptr_t)ctx->Rbp : NULL);
+	n = RtlCaptureStackBackTrace(0, 8, frames, NULL);
+	fprintf(stderr, "[lch-fault] frames=%u [", (unsigned)n);
+	for (i = 0; i < n; i++) {
+		MEMORY_BASIC_INFORMATION mbi;
+		unsigned long long off = 0;
+		char mod[64] = "?";
+
+		if (ctx != NULL && i == 0 && ctx->Rip != 0)
+			frames[0] = (void *)(uintptr_t)ctx->Rip;
+		if (VirtualQuery(frames[i], &mbi, sizeof(mbi)) != 0 &&
+		    mbi.AllocationBase != NULL) {
+			off = (unsigned long long)(uintptr_t)frames[i] -
+			      (unsigned long long)(uintptr_t)mbi.AllocationBase;
+			GetModuleFileNameA((HMODULE)mbi.AllocationBase, mod,
+					   sizeof(mod));
+		}
+		fprintf(stderr, "%s%p(%s+0x%llx)", i ? " " : "", frames[i],
+			mod, off);
+	}
+	fprintf(stderr, "]\n");
+	fflush(stderr);
+	return EXCEPTION_CONTINUE_SEARCH;	/* still die; the dump still happens */
+}
+
 /* ---- D9: resolve the whole table, fail loudly on any miss ------------- */
 static struct uml_nt_api_table g_api;
 
@@ -70,8 +130,6 @@ static struct uml_nt_api_table g_api;
  * taskkill, normal exit) makes Windows take the whole tree down.
  * Before this, a dead kernel left stub.exe park_forever-ing on the
  * real machine (nobody left to terminate it). */
-static HANDLE g_job;
-
 static void create_boot_job(void)
 {
 	JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
@@ -604,7 +662,10 @@ int main(int argc, char **argv)
 			"band %llu MiB (ceiling %lluM)\n", mem >> 20,
 			g_physmem_size >> 20, g_band_size >> 20, ceil >> 20);
 	}
+	SetUnhandledExceptionFilter(lch_filter);	/* S523 */
+	lch_phase("start");
 	create_boot_job();
+	lch_phase("job");
 	uml_nt_dump_hook = launcher_dump;
 	reserve_vmalloc_band();
 
@@ -764,6 +825,7 @@ int main(int argc, char **argv)
 	cur -= 16;
 	*(struct uml_boot_info **)cur = bi;
 
+	lch_phase("jump");
 	fprintf(stderr, "[launcher] jumping to kernel: entry=0x%llx "
 			"rsp=0x%llx\n", (unsigned long long)entry,
 		(unsigned long long)cur);

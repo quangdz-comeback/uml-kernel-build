@@ -515,6 +515,21 @@ jobs:
           reg query "HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\stub.exe"
           Write-Host "LocalDumps -> $dir (Type=2 full)"
 
+      # S523: rc=139 means the LAUNCHER process faulted (the kernel runs inside
+      # it), and WER wrote nothing for it because LocalDumps only covered
+      # stub.exe. Cover launcher.exe too, with a full dump — a dump is the only
+      # artifact that survives a host-side crash.
+      - name: WER LocalDumps for launcher.exe (S523)
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = "D:\a\uml-kernel-build\uml-kernel-build\dumps"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          reg add "HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\launcher.exe" /v DumpFolder /t REG_EXPAND_SZ /d $dir /f
+          reg add "HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\launcher.exe" /v DumpType /t REG_DWORD /d 2 /f
+          reg add "HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\launcher.exe" /v DumpCount /t REG_DWORD /d 10 /f
+          reg query "HKLM\Software\Microsoft\Windows\Windows Error Reporting\LocalDumps\launcher.exe"
+
       # S85: the GitHub backstop. timeout(1) cannot kill the native launcher
       # (referee 42294016398: 56+ minutes in this step, the 900s bound never
       # firing), and a wedged step costs the whole run's evidence. 25 minutes is

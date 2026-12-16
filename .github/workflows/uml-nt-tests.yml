@@ -151,6 +151,9 @@ jobs:
           bash uml-nt/tests/test_conn_audit.sh
           # S522: the deferred file run must read from the mapping's own offset.
           bash uml-nt/tests/test_lazy_file_off.sh
+          # S523: the launcher's breadcrumbs + host-fault witness (rc=139 is the
+          # kernel's own host process faulting) + WER covers launcher.exe.
+          bash uml-nt/tests/test_launcher_fault_witness.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -269,6 +272,7 @@ jobs:
             uml-nt/tests/test_file_content.sh \
             uml-nt/tests/test_conn_audit.sh \
             uml-nt/tests/test_lazy_file_off.sh \
+            uml-nt/tests/test_launcher_fault_witness.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
