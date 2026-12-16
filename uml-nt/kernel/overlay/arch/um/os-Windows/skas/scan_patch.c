@@ -497,6 +497,30 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 			}
 
 			if (L <= 0 || o + L > (unsigned long)len) {
+				/* S539 (3)(4): SILENCE IS THE BUG. A zero length
+				 * means the decoder could not bound this
+				 * instruction; the byte is skipped one at a time
+				 * (a legitimate way to find 0f 05) but the event
+				 * is counted, and the first 32 say where and what
+				 * the bytes were — plus the guest VA the caller
+				 * named, so a boundary error is visible. */
+				static int d_said;
+
+				if (d_said++ < 32) {
+					unsigned k, nb = (len - o < 16) ?
+							 (unsigned)(len - o) : 16;
+					unsigned long long gva =
+						g_scan_ctx.guest +
+						(unsigned long long)o;
+
+					scan_log("[decode] L=%d at=0x%llx "
+						 "guest_va=0x%llx bytes16=",
+						 L, (unsigned long long)o,
+						 gva);
+					for (k = 0; k < nb; k++)
+						scan_log("%02x", b[o + k]);
+					scan_log("\n");
+				}
 				o++;
 				continue;
 			}

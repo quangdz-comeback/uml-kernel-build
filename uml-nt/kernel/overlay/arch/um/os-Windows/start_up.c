@@ -670,6 +670,88 @@ static void uml_nt_av_note(void *ep)
 	av_ring_n++;
 }
 
+/* S539 (2): the first exception of the process's life, latched once. */
+struct uml_nt_exc_first {
+	unsigned latched;
+	unsigned long code, addr, info0, info1, nparams;
+	unsigned long long rip, rsp;
+	unsigned long long stack[8];
+};
+static struct uml_nt_exc_first g_exc_first;
+
+static void uml_nt_exc_first_latch(const void *rr, unsigned long long rip,
+				   const void *ep)
+{
+	const struct uml_nt_exception_pointers *e = ep;
+	const struct uml_nt_exception_record *r = rr;
+	unsigned long long rsp = 0;
+	char b[320];
+	int n, i;
+
+	if (g_exc_first.latched)
+		return;
+	g_exc_first.latched = 1;
+	g_exc_first.code = r != NULL ? (unsigned long)r->code : 0;
+	g_exc_first.addr = r != NULL ? (unsigned long)r->address : 0;
+	g_exc_first.nparams = r != NULL ? (unsigned long)r->nparams : 0;
+	g_exc_first.info0 = (r != NULL && r->nparams > 0) ?
+			    (unsigned long)r->info[0] : 0;
+	g_exc_first.info1 = (r != NULL && r->nparams > 1) ?
+			    (unsigned long)r->info[1] : 0;
+	g_exc_first.rip = rip;
+	if (e != NULL && e->context != NULL)
+		rsp = UML_NT_X64_CTX_RSP(e->context);
+	g_exc_first.rsp = rsp;
+	if (rsp != 0) {
+		const unsigned long long *sp =
+			(const unsigned long long *)(uintptr_t)rsp;
+
+		for (i = 0; i < 8; i++)
+			g_exc_first.stack[i] = sp[i];
+	}
+	n = snprintf(b, sizeof(b), "[exc-first] code=%08lx addr=0x%llx "
+		     "info0=0x%llx info1=0x%llx nparams=%lu rip=0x%llx "
+		     "rsp=0x%llx\n", g_exc_first.code, g_exc_first.addr,
+		     g_exc_first.info0, g_exc_first.info1,
+		     g_exc_first.nparams, g_exc_first.rip, g_exc_first.rsp);
+	if (n > 0)
+		uml_nt_crash_write(b, (unsigned int)n);
+	for (i = 0; i < 8; i++) {
+		n = snprintf(b, sizeof(b), "[exc-first] stack[%d]=0x%llx\n",
+			     i, g_exc_first.stack[i]);
+		if (n > 0)
+			uml_nt_crash_write(b, (unsigned int)n);
+	}
+	/* the sweep's own fault, named by the same record */
+	if (g_exc_first.rip >= 0x60000000ull &&
+	    g_exc_first.rip < 0x61000000ull) {
+		n = snprintf(b, sizeof(b), "[sweep-fault] code=%08lx "
+			     "addr=0x%llx info0=0x%llx info1=0x%llx "
+			     "rip=0x%llx rsp=0x%llx\n",
+			     g_exc_first.code, g_exc_first.addr,
+			     g_exc_first.info0, g_exc_first.info1,
+			     g_exc_first.rip, g_exc_first.rsp);
+		if (n > 0)
+			uml_nt_crash_write(b, (unsigned int)n);
+	}
+}
+
+void uml_nt_exc_first_print(void)
+{
+	char b[320];
+	int n;
+
+	if (!g_exc_first.latched)
+		return;
+	n = snprintf(b, sizeof(b), "[exc-first] at-death code=%08lx "
+		     "addr=0x%llx info0=0x%llx info1=0x%llx rip=0x%llx "
+		     "rsp=0x%llx\n", g_exc_first.code, g_exc_first.addr,
+		     g_exc_first.info0, g_exc_first.info1, g_exc_first.rip,
+		     g_exc_first.rsp);
+	if (n > 0)
+		uml_nt_crash_write(b, (unsigned int)n);
+}
+
 static LONG __attribute__((ms_abi)) uml_nt_crash_report(void *ep)
 {
 	const struct uml_nt_exception_pointers *e = ep;
@@ -679,6 +761,14 @@ static LONG __attribute__((ms_abi)) uml_nt_crash_report(void *ep)
 				 UML_NT_X64_CTX_RIP(e->context) : 0;
 	char buf[224];
 	int n;
+
+	/* S539 (2) FIRST-EXCEPTION-WINS. Faults cascade: by the time a report is
+	 * written the process may have taken several, and 489's lesson is that
+	 * latching the LAST (or latching at the wrong level) swallows the record
+	 * that matters. This latch is written exactly once per process, from the
+	 * FIRST handler, before anything could re-enter: code, address, the two
+	 * AV info words, rip/rsp and eight qwords of the faulting stack. */
+	uml_nt_exc_first_latch(r, rip, e);
 
 	/* A fault inside this handler (dead console handle, trashed
 	 * stack) must terminate, never recurse. */

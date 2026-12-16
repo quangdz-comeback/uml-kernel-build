@@ -198,6 +198,7 @@ extern const char nt_guest_init_slot0[], nt_guest_init_slot1[];
  * the cap covers four runs and stays loud past that. */
 unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				    unsigned long entry_off, void *mark);
+void uml_nt_exc_first_print(void);	/* S539 */
 /* S536: the sweep says what it walks (guest, run, file, pid, caller) and gets
  * the physmem section's real span as its absolute bound. */
 void uml_nt_scan_ctx(unsigned long long guest, unsigned long long run_start,
@@ -14814,6 +14815,7 @@ void uml_nt_death_map_dump(void)
 		c->d->unowned_rip, c->d->unowned_rsp, c->d->regs.rax,
 		c->d->regs.rbx, c->d->regs.rcx, c->d->regs.rdx,
 		c->d->regs.rsi, c->d->regs.rdi, c->d->unowned_flags);
+	uml_nt_exc_first_print();	/* S539 (2): the FIRST fault, not the last */
 	uml_nt_xcwr_at_death(rip);
 	uml_nt_view_prot_at_death((void *)c, rip);
 	{
