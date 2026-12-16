@@ -2079,6 +2079,8 @@ static const char *const flatwr_sites[] = {
 static unsigned long long g_image_gen[UML_NT_PHYS_MAX_RUNS];
 static struct uml_nt_phys *g_image_ph;
 
+unsigned long uml_nt_xcwr_count;	/* S525 */
+
 static void flatwr_core(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 			unsigned long pid, unsigned long long nr,
 			unsigned long long ret, int site,
@@ -2094,6 +2096,40 @@ static void flatwr_core(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 
 	if (ph == NULL)
 		return;
+	/* S525: XCWR — a write into a run that is (a) file-backed and (b)
+	 * EXECUTABLE. Library text is read-only by construction, so EVERY such
+	 * write is abnormal, and the site says which path made it (fill? COW?
+	 * refill? sigframe plant? uaccess?). A narrow filter, not a firehose:
+	 * the VMA at the VA is the test, the site is the answer. */
+	{
+		static int xcwr_n;
+		static unsigned long xcwr_total;
+		struct uml_nt_vma *xv = mm != NULL ?
+			uml_nt_vma_find(mm, va) : NULL;
+
+		if (xv != NULL && (xv->flags & UML_NT_VMA_FILE) &&
+		    uml_nt_prot_execable(xv->prot)) {
+			unsigned long long cur = 0;
+
+			xcwr_total++;
+			uml_nt_xcwr_count = xcwr_total;
+			if (off != (unsigned long long)-1LL) {
+				const unsigned long long *qp =
+					(const unsigned long long *)
+					((char *)uml_boot.physmem_base + off);
+
+				cur = *qp;
+			}
+			if (xcwr_n < 32) {
+				xcwr_n++;
+				os_info("[xcwr] seq=%llu pid=%lu va=0x%llx "
+					"old=- new=0x%llx site=%d len=%llu "
+					"nr=%llu xcwr_total=%lu\n",
+					(unsigned long long)nr, pid, va, cur,
+					site, len, nr, xcwr_total);
+			}
+		}
+	}
 	/* A flat write into a REGISTERED image run (any conn) with no
 	 * funnel record is a post-load text rewrite. The exec-time
 	 * sweep runs before registration, so it never lands here. */
@@ -2144,6 +2180,11 @@ static void flatwr_core(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 	rec.ret = ret;
 	(void)uml_nt_flatwr_push(flatwr_ring, UML_NT_FLATWR_N,
 				 &flatwr_count, &flatwr_cursor, &rec);
+}
+
+unsigned long uml_nt_xcwr_total(void)
+{
+	return uml_nt_xcwr_count;
 }
 
 void uml_nt_flatwr_check(struct uml_nt_stub_conn *c, int site,
@@ -14463,6 +14504,33 @@ void uml_nt_death_map_dump(void)
 			"allowed\n");
 	/* S516 (1): and is the memory what the FILE says it is? */
 	uml_nt_file_content_proof((void *)c, rip, "death");
+	/* S525 (2): does any XCWR record exist, and did the page change?
+	 * "no writer seen" plus "the bytes differ from the file" is the proof
+	 * that the write went around our hook (a direct view/memcpy). */
+	os_info("[xcwr] at death va=0x%llx total=%lu %s\n", rip,
+		uml_nt_xcwr_total(),
+		uml_nt_xcwr_total() == 0 ?
+		"none — no write into a file-backed exec run was seen: "
+		"the bytes changed OUTSIDE our write hooks" : "");
+	{
+		unsigned long long f1[2] = {0, 0}, g1[2] = {0, 0};
+		unsigned long long fo = 0;
+		int fid = -1;
+		const char *fn = "?";
+
+		(void)uml_nt_fmap_file_read((int)c->pid, rip, f1, &fo, &fid, &fn);
+		if (c->mm != NULL) {
+			long long go = uml_nt_vma_translate(c->mm, rip, 16);
+
+			if (go >= 0)
+				__builtin_memcpy(g1, (char *)uml_boot.physmem_base + go,
+						 16);
+		}
+		os_info("[xcwr] page now=%016llx%016llx file=%016llx%016llx "
+			"=> %s\n", g1[0], g1[1], f1[0], f1[1],
+			(f1[0] == g1[0] && f1[1] == g1[1]) ? "same-as-file" :
+			"DIFFERS-FROM-FILE (the page was rewritten)");
+	}
 }
 
 /* S516 (1): [file-content] — the guest's 16 bytes next to the FILE's 16 bytes at
