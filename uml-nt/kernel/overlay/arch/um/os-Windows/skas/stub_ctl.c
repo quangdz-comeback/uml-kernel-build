@@ -10734,6 +10734,38 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 		static int cowbreak_seen;
 		static int watch_budget = 48;
 
+		/* S527 (2): XWATCH — a WRITE fault into a run that is file-backed
+		 * AND executable. Library text is read-only; 526 proved no flat
+		 * kernel write touches the death page, so the writer comes through
+		 * the guest's own mapping or the stub's view — and either way it
+		 * arrives HERE as a write fault on a text page, with the fault's
+		 * registers naming it. Lever uml_nt_xw=1, default 0: diagnostic. */
+		if (d->fault_type == 1 && uml_nt_xw_on() && c->mm != NULL) {
+			struct uml_nt_vma *xv =
+				uml_nt_vma_find(c->mm, d->fault_addr);
+
+			if (xv != NULL && (xv->flags & UML_NT_VMA_FILE) &&
+			    uml_nt_prot_execable(xv->prot)) {
+				static int xw_n;
+
+				if (xw_n < 16) {
+					xw_n++;
+					os_info("[xwatch] writer rip=0x%llx "
+						"rsp=0x%llx va=0x%llx guest=1 "
+						"tid=%d vma=[0x%llx,0x%llx) "
+						"prot=0x%x run=0x%llx "
+						"insn16=%016llx%016llx\n",
+						(unsigned long long)d->regs.rip,
+						(unsigned long long)d->regs.rsp,
+						d->fault_addr, (int)c->pid,
+						xv->start, xv->end, xv->prot,
+						xv->run_off,
+						(unsigned long long)0,
+						(unsigned long long)0);
+				}
+			}
+		}
+
 		/* M5.6a [pivot-dr]: a DR execute-breakpoint round — the
 		 * state at the interp's DSO-lookup entry, BEFORE its first
 		 * instruction. Pure observation: answer NONE. */
@@ -14409,6 +14441,18 @@ int uml_nt_dhyg_mode(void)
 	return m;
 }
 
+/* S527: uml_nt_xw=1 turns the text-write watchpoint on (diagnostic runs only). */
+int uml_nt_xw_on(void)
+{
+	static int m = -1;
+
+	if (m >= 0)
+		return m;
+	m = uml_nt_boot_flag("uml_nt_xw", 0);
+	os_info("[xwatch] %s (uml_nt_xw=%d)\n", m ? "ON" : "off", m);
+	return m;
+}
+
 int uml_nt_deathmap_on(void)
 {
 	static int m = -1;
@@ -14566,6 +14610,26 @@ void uml_nt_death_map_dump(void)
 		os_info("[death-map] verdict: rip is NOT executable — the guest "
 			"jumped into data that the mapping should never have "
 			"allowed\n");
+	/* S527 (1): the VMA AT THE DEATH, read from the VMA table itself — not
+	 * from a mapping record — so "does the record match the VMA?" is a
+	 * measurement instead of an assumption. */
+	{
+		unsigned long long fo = 0;
+		int fid = -1;
+		const char *fn = "?";
+		int got = uml_nt_fmap_file_read((int)c->pid, rip, (unsigned long long *)0,
+						&fo, &fid, &fn);
+
+		os_info("[death-vma] vma=[0x%llx,0x%llx) file=%s off=0x%llx "
+			"prot=0x%x pte_write=%d run_va=0x%llx "
+			"record_file=%s record_off=0x%llx\n",
+			v ? v->start : 0, v ? v->end : 0,
+			(v != NULL && (v->flags & UML_NT_VMA_FILE)) ? "file" : "anon",
+			v ? (rip - v->start) : 0, v ? v->prot : 0,
+			(v != NULL && (v->prot & UML_NT_PAGE_EXECUTE_READWRITE)) ? 1 : 0,
+			v ? v->run_off : 0, got ? fn : "no-record",
+			got ? fo : 0);
+	}
 	/* S516 (1): and is the memory what the FILE says it is? */
 	uml_nt_file_content_proof((void *)c, rip, "death");
 	/* S525 (2): does any XCWR record exist, and did the page change?

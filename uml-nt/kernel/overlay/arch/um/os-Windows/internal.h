@@ -77,6 +77,7 @@ void uml_nt_conn_audit_print(void);
 /* S516: the guest's bytes next to the FILE's bytes at the same offset. */
 unsigned long uml_nt_xcwr_total(void);
 void uml_nt_xcwr_at_death(unsigned long long death_va);
+int uml_nt_xw_on(void);
 void uml_nt_file_content_proof(void *conn, unsigned long long va,
 			       const char *tag);
 

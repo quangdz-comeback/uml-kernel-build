@@ -68,6 +68,10 @@ on:
         description: "S507 [death-map] lever: 0 off, 1 on (default)"
         type: string
         default: "1"
+      xw:
+        description: "S527 text-write watchpoint lever: 0 off (default), 1 on ([xwatch])"
+        type: string
+        default: "0"
   push:
     branches: ["uml-nt/**"]
     paths: [".github/workflows/uml-nt-m55-systemd.yml"]
@@ -661,6 +665,7 @@ jobs:
               "uml_nt_ab=${{ inputs.ab || '0' }}" \
               "uml_nt_dhyg=${{ inputs.dhyg || '0' }}" \
               "uml_nt_deathmap=${{ inputs.deathmap || '1' }}" \
+            "uml_nt_xw=${{ inputs.xw || '0' }}" \
               ${WITNESS_ARG:+$WITNESS_ARG} \
               ${PROBE_ARG:+$PROBE_ARG} \
               ${XSLEV_ARG:+$XSLEV_ARG} \

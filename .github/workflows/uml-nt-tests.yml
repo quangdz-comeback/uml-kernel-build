@@ -160,6 +160,9 @@ jobs:
           # S525: every write into file-backed executable memory is named
           # ([xcwr]), and the death page is fingerprinted against its file.
           bash uml-nt/tests/test_xcwr.sh
+          # S527: a write fault into file-backed executable memory is named
+          # ([xwatch], lever uml_nt_xw=1), and the death VMA is printed.
+          bash uml-nt/tests/test_xwatch.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -281,6 +284,7 @@ jobs:
             uml-nt/tests/test_launcher_fault_witness.sh \
             uml-nt/tests/test_eager_file_off.sh \
             uml-nt/tests/test_xcwr.sh \
+            uml-nt/tests/test_xwatch.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
