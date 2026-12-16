@@ -2468,9 +2468,12 @@ int uml_nt_fmap_prot_for_run(int pid, unsigned long long va,
 	if (pr == 0x40 && len != 0) {
 		static int ux_said;
 
+		/* D31: after the ruling this line can only mean a FULLY covered
+		 * span that mixes X and W (a partial span answered 0 and the
+		 * caller logged partial=1 instead). */
 		if (ux_said++ < 8)
 			os_info("[view-prot] union-xw=1 why=cannot-split "
-				"va=0x%llx len=0x%llx\n", va, len);
+				"covered=full va=0x%llx len=0x%llx\n", va, len);
 	}
 	return pr;
 }
