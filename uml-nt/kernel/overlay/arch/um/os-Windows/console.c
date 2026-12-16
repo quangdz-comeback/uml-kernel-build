@@ -453,6 +453,26 @@ int uml_nt_console_pending(void)
 	 * point). So pending() asks the ring again — the one source whose
 	 * producer is the reader thread and whose delivery point is the pump.
 	 */
+	{
+		/* S544 (ii): WHAT DOES pending() DECIDE ON? 544's stack put the
+		 * panic in uml_nt_console_pending+0xd, inside the exec window
+		 * this file's own comment (above) says is unsafe. Print the
+		 * state it is about to read, cap 8, so the decision is a line
+		 * instead of an inference. */
+		static int cp_said;
+
+		if (cp_said++ < 8)
+			os_info("[con-pending] live=%d armed=%d tty0=%p tty1=%p "
+				"wq0=%d wq1=%d ring=%u\n", g_con_live,
+				g_con_armed,
+				READ_ONCE(g_port[0].itty),
+				READ_ONCE(g_port[1].itty),
+				g_port[0].itty != NULL &&
+				waitqueue_active(&g_port[0].itty->read_wait),
+				g_port[1].itty != NULL &&
+				waitqueue_active(&g_port[1].itty->read_wait),
+				uml_nt_con_ring_pending(&g_con_ring));
+	}
 	return console_reader_waiting() &&
 	       uml_nt_con_ring_pending(&g_con_ring);
 }
