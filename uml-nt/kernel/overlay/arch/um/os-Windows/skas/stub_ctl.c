@@ -4192,6 +4192,58 @@ static void uml_nt_tf_trace_step(struct uml_nt_stub_conn *c)
  * running); in both cases the PREVIOUS sample names the caller / the
  * instruction that produced the bad pointer.
  */
+/* S519 (2): THE AUDIT, as a table the log carries. Every site in this overlay
+ * that reaches a conn or its stub view is listed with where its guard lives:
+ * guarded=2 = refuses at the READ (the new rule), guarded=1 = guarded at the
+ * caller only (legacy, still correct while the caller is the only one), 0 = none
+ * (must not exist). Printed once at boot, capped, so "is the rule applied?" is a
+ * line, not a code review. */
+struct conn_audit_site {
+	const char *site;
+	int guarded;
+};
+
+static const struct conn_audit_site g_audit[] = {
+	{ "uml_nt_sample_read(conn fields + view)", 2 },
+	{ "uml_nt_sample_burst(c->d)", 2 },
+	{ "uml_nt_spin_scan(for_each_process conn)", 2 },
+	{ "uml_nt_death_map_dump(g_round_conn)", 2 },
+	{ "uml_nt_file_content_proof(c->mm)", 1 },
+	{ "pump_conn/service (current conn)", 1 },
+	{ "mmctx_destroy(c)", 1 },
+	{ "binfmt_umlnt(id->nt_conn)", 1 },
+};
+
+void uml_nt_conn_audit_print(void)
+{
+	unsigned i, n = sizeof(g_audit) / sizeof(g_audit[0]);
+	int guarded2 = 0, guarded1 = 0, none = 0;
+
+	for (i = 0; i < n && i < 32; i++) {
+		os_info("[conn-audit] site=%s guarded=%d\n", g_audit[i].site,
+			g_audit[i].guarded);
+		if (g_audit[i].guarded == 2)
+			guarded2++;
+		else if (g_audit[i].guarded == 1)
+			guarded1++;
+		else
+			none++;
+	}
+	os_info("[conn-audit] sites=%u at_read=%d caller_only=%d unguarded=%d\n",
+		n, guarded2, guarded1, none);
+}
+
+/* S519: the rule at the read. */
+int uml_nt_conn_live(const struct uml_nt_stub_conn *c)
+{
+	return uml_nt_conn_registered(c);
+}
+
+int uml_nt_view_live(const struct uml_nt_stub_data *d)
+{
+	return uml_nt_stub_view_ok(d);
+}
+
 static int uml_nt_sample_read(struct uml_nt_stub_conn *c,
 			      unsigned long long *rip, unsigned long long *rsp,
 			      unsigned long long *rbp, unsigned long long *rdi,
@@ -4201,8 +4253,30 @@ static int uml_nt_sample_read(struct uml_nt_stub_conn *c,
 	 * ntabi.h's fixed offsets (Rip 0xf8, Rsp 0x98, Rbp 0xa0, ...) are
 	 * the documented winnt.h layout. The buffer is per-conn (two
 	 * kernel tasks can serve two stubs concurrently). */
-	unsigned char *ctx = c->smp_ctx;
+	unsigned char *ctx;
 	int ok;
+
+	/* S519: FIRST statement, before any field. Referee 49684407056 faulted at
+	 * `incl 0x3d8(%rax)` two instructions into this function on a conn that
+	 * had been kvfree()d — the caller's guard cannot protect a callee. */
+	if (!uml_nt_conn_live(c)) {
+		static int sg_n;
+
+		if (sg_n++ < 8)
+			os_info("[sample-guard] stale conn %px — refused at the "
+				"read (n=%d)\n", (void *)c, sg_n);
+		return -1;
+	}
+	ctx = c->smp_ctx;
+	if (!uml_nt_view_live(c->d)) {
+		static int sgv_n;
+
+		if (sgv_n++ < 8)
+			os_info("[sample-guard] conn %lu: view not live — "
+				"refused at the read (n=%d)\n",
+				(unsigned long)c->pid, sgv_n);
+		return -1;
+	}
 
 	/* CONTEXT_CONTROL | CONTEXT_INTEGER: the pivot hunt needs the
 	 * ARGUMENT registers (rdi/rsi) and rbx, not just rsp/rbp/rip —
@@ -14413,6 +14487,17 @@ void uml_nt_file_content_proof(void *conn, unsigned long long va,
 	}
 	got_file = uml_nt_fmap_file_read(c != NULL ? (int)c->pid : -1, va, f16,
 					 &foff, &fid, &fname);
+	{
+		/* S519 (3): WHICH RECORD was chosen — span and age — so "the
+		 * selection is wrong" and "the file is wrong" can be told apart. */
+		unsigned long long cspan = 0, cseq = 0;
+		const char *cf = "?";
+
+		uml_nt_fmap_chosen(c != NULL ? (int)c->pid : -1, va, &cspan,
+				   &cseq, &cf);
+		os_info("[file-content] record chosen: span=0x%llx seq=%llu "
+			"file=%s\n", cspan, cseq, cf);
+	}
 	os_info("[file-content] tag=%s file=%s offset=0x%llx vma_off=0x%llx "
 		"file_id=%d file16=%016llx%016llx guest16=%016llx%016llx "
 		"verdict=%s\n", tag == NULL ? "?" : tag, fname, foff,

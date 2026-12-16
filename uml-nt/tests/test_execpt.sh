@@ -152,7 +152,7 @@ grep -q 'static struct uml_nt_fmap \*fmap_for_pid(int pid, unsigned long long va
 	|| { echo "FAIL: no lookup by (pid, VA)"; exit 1; }
 grep -q 'uml_nt_fmap_covered((void \*)c, rip)' "$C" \
 	|| { echo "FAIL: the classifier does not consult the global table"; exit 1; }
-grep -q 'int uml_nt_fmap_class(unsigned long long va, const char \*\*why)' "$S" \
+grep -q 'int uml_nt_fmap_class(int pid, unsigned long long va, const char \*\*why)' "$S" \
 	|| { echo "FAIL: no shared text/data decision"; exit 1; }
 # the print budget must be honest: 32 lines, each carrying the REAL record count
 grep -q 'fm_n < 32' "$S" || { echo "FAIL: [execpt] map budget is still 8"; exit 1; }

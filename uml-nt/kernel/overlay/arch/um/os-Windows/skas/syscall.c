@@ -2407,6 +2407,32 @@ void uml_nt_fmap_miss_summary(void)
  * span that mapping occupies. nexec = -1 means "could not parse" — nothing may
  * then claim that mapping's text is text. */
 
+/* S519: the record the classifier actually picked, for the content proof. */
+void uml_nt_fmap_chosen(int pid, unsigned long long va,
+			unsigned long long *span, unsigned long long *seq,
+			const char **fname)
+{
+	struct uml_nt_fmap *m = fmap_for_pid(pid, va);
+
+	*span = 0;
+	*seq = 0;
+	*fname = "?";
+	if (m == NULL)
+		return;
+	*span = m->end - m->start;
+	*seq = m->seq;
+	{
+		int i;
+
+		for (i = 0; i < UML_NT_FMAP_GLOBAL; i++)
+			if (&g_fmap[i] == m && g_fmap_file[i] != NULL &&
+			    g_fmap_file[i]->f_path.dentry != NULL) {
+				*fname = g_fmap_file[i]->f_path.dentry->d_name.name;
+				break;
+			}
+	}
+}
+
 int uml_nt_fmap_records(void)
 {
 	return g_fmap_n;

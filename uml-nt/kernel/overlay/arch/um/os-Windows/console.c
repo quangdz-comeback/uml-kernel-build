@@ -1156,6 +1156,8 @@ static int __init nt_con_init(void)
 	register_console(&nt_cons);
 	printk(KERN_INFO "uml-nt: stdio console ready (stdin %s)\n",
 	       uml_boot.stdio_in != NULL ? "attached" : "absent");
+	/* S519: the stale-pointer audit, once, where the console can carry it. */
+	uml_nt_conn_audit_print();
 
 	if (uml_boot.stdio_in != NULL) {
 		/* The wake event + ring exist BEFORE the reader can

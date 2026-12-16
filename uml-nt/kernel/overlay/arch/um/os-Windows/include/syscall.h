@@ -158,6 +158,16 @@ void uml_nt_ans_free_live(unsigned long long lo, unsigned long long hi,
 void uml_nt_conn_unregister(struct uml_nt_stub_conn *c);
 /* S508: pointer-comparison membership test — safe on a stale pointer. */
 int uml_nt_conn_registered(const struct uml_nt_stub_conn *c);
+
+/* S519: THE RULE, at the place that reads. Three stale-conn faults in a row
+ * (508 spin scan -> 516 [death-map] -> 518 uml_nt_sample_read) all had the guard
+ * at the CALLER, so every new caller re-offended. These two are the only
+ * sanctioned way to ask "may I touch this":
+ *   uml_nt_conn_live(c)  registry membership, pointer comparison only
+ *   uml_nt_view_live(d)  the stub view is still mapped (S454's contract)
+ */
+int uml_nt_conn_live(const struct uml_nt_stub_conn *c);
+int uml_nt_view_live(const struct uml_nt_stub_data *d);
 int uml_nt_conn_reg_count(void);
 struct uml_nt_stub_conn *uml_nt_conn_reg_at(int i);
 
