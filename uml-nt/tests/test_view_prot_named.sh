@@ -20,7 +20,7 @@ grep -q 'file=? ' "$C" && grep -q 'off=0x%llx wanted=0x%x applied=0x%x pid=%d cm
 	|| { echo "FAIL: [view-prot] does not name the run/pid/cmd"; exit 1; }
 grep -q 'off=0x%llx wanted=0x%x applied=0x%x pid=%d cmd=%d' "$C" \
 	|| { echo "FAIL: [view-prot] lacks off/pid/cmd"; exit 1; }
-grep -q 'uml_nt_fmap_off_of((int)c->pid, va, &fo)' "$C" \
+grep -q 'uml_nt_fmap_off_of((int)c->pid, va, &foff)' "$C" \
 	|| { echo "FAIL: the offset is not from the fmap"; exit 1; }
 
 grep -q 'static struct uml_nt_stub_conn \*g_init_conn' "$C" \
