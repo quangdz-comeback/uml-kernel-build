@@ -24,8 +24,14 @@ typedef unsigned char u8_scan;
 /* S533: the host test compiles this file without the kernel's logger. */
 #ifdef UML_NT_SCAN_NO_LOG
 #define scan_log(...) do { } while (0)
+static int uml_nt_boot_flag(const char *k, int d)
+{
+	(void)k;
+	return d;
+}
 #else
 extern void os_info(const char *fmt, ...);
+extern int uml_nt_boot_flag(const char *key, int def);
 #define scan_log(...) os_info(__VA_ARGS__)
 #endif
 
@@ -375,6 +381,22 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 	int pass;
 
 	(void)markp;
+	/* S537 (3): THE SWEEP-DISABLE LEVER. One bit decides whether D20 patching
+	 * happens at all, because 536's [scan-in] left exactly one question open:
+	 * are the deaths near insn_len caused by WRITING ud2 into runs that were
+	 * already lowered to RX? lever off => no sweep, no write, and the boot gets
+	 * to answer by living or dying. */
+	{
+		static int sweep_on = -1;
+
+		if (sweep_on < 0) {
+			sweep_on = uml_nt_boot_flag("uml_nt_sweep", 1);
+			scan_log("[sweep] lever uml_nt_sweep=%d applied=%d\n",
+				 sweep_on, sweep_on);
+		}
+		if (!sweep_on)
+			return 0;
+	}
 	/* S533: THE SWEEP MUST NOT RUN OFF THE RUN. insn_len() already refuses to
 	 * decode past `end`, but a wild `buf` makes `end` itself meaningless, and
 	 * 532's death (insn_len+0x296, pte_write=1, kernel image) is a deref that
@@ -446,6 +468,13 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				continue;
 			}
 			if (L == 2 && b[o] == 0x0F && b[o + 1] == 0x05) {
+				static int w_said;
+
+				/* S537 (5): every patch names its VA, so a write into a
+				 * lowered run is a line and not an inference. */
+				if (w_said++ < 8)
+					scan_log("[scan-write] va=0x%llx ok=1\n",
+						 (unsigned long long)o);
 				b[o + 1] = 0x0B;
 				patched++;
 			}

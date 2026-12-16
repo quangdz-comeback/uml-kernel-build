@@ -182,6 +182,9 @@ jobs:
           # S536: the sweep names its input and is bounded by the physmem
           # section it really reads (not a VMA class).
           bash uml-nt/tests/test_scan_in.sh
+          # S537: the D20 sweep can be switched off in one bit, and every
+          # patch names its VA.
+          bash uml-nt/tests/test_sweep_lever.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -311,6 +314,7 @@ jobs:
             uml-nt/tests/test_dump_cap_and_con_park.sh \
             uml-nt/tests/test_view_prot_skip_kernel.sh \
             uml-nt/tests/test_scan_in.sh \
+            uml-nt/tests/test_sweep_lever.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

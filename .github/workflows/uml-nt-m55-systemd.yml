@@ -76,6 +76,10 @@ on:
         description: "S532 bisect lever: 0 off (530's op prot disabled), 1 on (default)"
         type: string
         default: "1"
+      sweep:
+        description: "S537 bisect lever: 0 disables D20 patching entirely, 1 on (default)"
+        type: string
+        default: "1"
   push:
     branches: ["uml-nt/**"]
     paths: [".github/workflows/uml-nt-m55-systemd.yml"]
@@ -671,6 +675,7 @@ jobs:
               "uml_nt_deathmap=${{ inputs.deathmap || '1' }}" \
             "uml_nt_xw=${{ inputs.xw || '0' }}" \
             "uml_nt_viewprot=${{ inputs.viewprot || '1' }}" \
+            "uml_nt_sweep=${{ inputs.sweep || '1' }}" \
               ${WITNESS_ARG:+$WITNESS_ARG} \
               ${PROBE_ARG:+$PROBE_ARG} \
               ${XSLEV_ARG:+$XSLEV_ARG} \
@@ -716,6 +721,7 @@ jobs:
               "uml_nt_deathmap=${{ inputs.deathmap || '1' }}" \
               "uml_nt_xw=${{ inputs.xw || '0' }}" \
             "uml_nt_viewprot=${{ inputs.viewprot || '1' }}" \
+            "uml_nt_sweep=${{ inputs.sweep || '1' }}" \
               > systemd-dump.log 2>&1
             set -e
             echo "[early-death] dump-run rc=$? lines=$(wc -l < systemd-dump.log 2>/dev/null || echo 0)"
