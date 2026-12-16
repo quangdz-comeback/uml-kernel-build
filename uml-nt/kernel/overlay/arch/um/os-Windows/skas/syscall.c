@@ -36,6 +36,7 @@ static inline int uml_nt_heavy_on(void)
 #include <linux/binfmts.h>
 #include <linux/file.h>
 #include <linux/fs.h>
+#include <linux/irqflags.h>
 #include <linux/major.h>
 #include <linux/mm.h>
 #include <linux/ptrace.h>
@@ -159,6 +160,9 @@ int uml_nt_sc_plan_reserve(struct uml_nt_stub_conn *c, int need)
 static unsigned long long sys_vfs(unsigned long long nr,
 				  const unsigned long long *a)
 {
+	/* Guest syscalls enter process context with IRQs enabled; ext4's
+	 * buffer LRU asserts that invariant in check_irqs_on(). */
+	local_irq_enable();
 	if (nr >= (unsigned long long)syscall_table_size /
 			  sizeof(sys_call_ptr_t))
 		return SC_RET(SC_ENOSYS);
