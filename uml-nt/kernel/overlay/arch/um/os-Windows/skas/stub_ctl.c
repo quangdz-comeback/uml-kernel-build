@@ -14450,7 +14450,7 @@ void uml_nt_death_map_dump(void)
 	if (v != NULL && (v->flags & UML_NT_VMA_FILE) &&
 	    (why[0] == 'f' || (why[0] == 'l' && why[5] == 'd')) /* file-map-* / libc-data */
 	    && !uml_nt_fmap_covered((void *)c, rip))
-		uml_nt_fmap_miss("death-map", rip, (int)c->pid);
+		uml_nt_fmap_miss_va((void *)c, "death-map", rip, (int)c->pid);
 	os_info("[death-map] pid=%lu cmd=%u rip=0x%llx vma=[0x%llx,0x%llx) "
 		"prot=0x%x file=%d run=0x%llx why=%s bytes=%016llx%016llx\n",
 		(unsigned long)c->pid, (unsigned)c->d->cmd, rip,
@@ -14530,9 +14530,14 @@ const char *uml_nt_vma_class(void *conn, unsigned long long rip)
 		 * region.file_off. Unknown file (nexec < 0) cannot claim text. */
 		int i;
 
-		/* S515: the mapping table is global (a forked child inherits the
-		 * VMAs, not the bookkeeping), so ask it before anything else. */
-		if (uml_nt_fmap_covered((void *)c, rip)) {
+		/* S520: the table is only CONSULTED for a VMA that is actually
+		 * file-backed. 519 picked an `ld.so.cache` record (span=0x251f)
+		 * for a VA that had been remapped as anon-exec — the record was
+		 * older than the mapping, and asking the table first let a dead
+		 * record speak for live memory. */
+		if (!(v->flags & UML_NT_VMA_FILE)) {
+			/* fall through to the anon/exec branches below */
+		} else if (uml_nt_fmap_covered((void *)c, rip)) {
 			extern int uml_nt_fmap_class(int pid,
 						     unsigned long long va,
 						     const char **why);
@@ -15323,7 +15328,7 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 		/* S513 (2): if this rip is in a file-backed run with no record,
 		 * say so — the classifier's blindness becomes a number. */
 		if (csrc[0] == 'f' && !uml_nt_fmap_covered((void *)c, cur))
-			uml_nt_fmap_miss("bad-trap", cur, (int)c->pid);
+			uml_nt_fmap_miss_va((void *)c, "bad-trap", cur, (int)c->pid);
 		if (is_data && c->bad_trap_n < 8) {
 			c->bad_trap_n++;
 			g_bad_trap_count++;

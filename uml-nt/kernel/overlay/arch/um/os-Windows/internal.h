@@ -97,6 +97,8 @@ int uml_nt_fmap_file_read(int pid, unsigned long long va, unsigned long long *ou
 			  const char **fname);
 unsigned long uml_nt_fmap_miss_total(void);
 void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid);
+void uml_nt_fmap_miss_va(void *conn, const char *where, unsigned long long va,
+			 int pid);
 void uml_nt_fmap_miss_summary(void);
 
 /* S507: boot flags for the two witnesses added in 505/506, so the regression

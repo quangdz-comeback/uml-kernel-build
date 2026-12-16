@@ -2213,8 +2213,10 @@ static struct uml_nt_fmap *fmap_for_pid(int pid, unsigned long long va)
 		if (!m->used || m->pid != pid || va < m->start || va >= m->end)
 			continue;
 		span = m->end - m->start;
-		if (span < best_span ||
-		    (span == best_span && (best == NULL || m->seq > best->seq))) {
+		/* S520: NEWEST wins. A later mapping over the same VA owns the
+		 * byte; narrowest-span was 519's rule and it preferred an old
+		 * 9.5 KiB ld.so.cache mapping over the mapping that replaced it. */
+		if (best == NULL || m->seq > best->seq) {
 			best = m;
 			best_span = span;
 		}
@@ -2380,17 +2382,52 @@ static int miss_door(const char *where)
 	return 3;
 }
 
-void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid)
+/* S520 (1): WHICH mapping is it, when nothing recorded it? The VMA at that VA
+ * answers for itself — elf-image (a loader segment with a non-zero run), a
+ * file map, anon, physmem, stack or unknown — so the remaining misses name the
+ * door instead of just a number. */
+void uml_nt_fmap_miss_va(void *conn, const char *where, unsigned long long va,
+			 int pid)
 {
+	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
 	int d = miss_door(where);
+	const char *kind = "unknown";
+	unsigned file = 0, prot = 0;
+	unsigned long long run = 0, off = 0;
 
+	if (c != NULL && c->mm != NULL) {
+		struct uml_nt_vma *v = uml_nt_vma_find(c->mm, va);
+
+		if (v != NULL) {
+			file = (v->flags & UML_NT_VMA_FILE) ? 1 : 0;
+			prot = v->prot;
+			run = v->run_off;
+			off = va - v->start;
+			if (file)
+				kind = "file-map";
+			else if (uml_nt_imgwatch_is_image(c, v->run_off))
+				kind = "elf-image";
+			else if (uml_nt_prot_execable(v->prot))
+				kind = "anon-exec";
+			else if (v->start >= 0x60860000ull && v->start < 0x60a00000ull)
+				kind = "stack";
+			else
+				kind = "anon";
+		}
+	}
 	g_miss_by_door[d]++;
 	g_fmap_miss++;
 	if (g_fmap_miss <= 3)
 		g_miss_va[g_fmap_miss - 1] = va;
-	if (g_fmap_miss <= 8 || (g_fmap_miss & 255) == 0)
-		os_info("[execpt] miss va=0x%llx (no record) where=%s pid=%d "
-			"miss_total=%lu\n", va, where, pid, g_fmap_miss);
+	if (g_fmap_miss <= 12 || (g_fmap_miss & 255) == 0)
+		os_info("[execpt] miss va=0x%llx file=%u prot=0x%x kind=%s "
+			"run=0x%llx off=0x%llx where=%s pid=%d miss_total=%lu\n",
+			va, file, prot, kind, run, off, where, pid, g_fmap_miss);
+}
+
+void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid)
+{
+	uml_nt_fmap_miss_va(NULL, where, va, pid);
 }
 
 /* S514 (3): the distribution, printed at death next to the total. */

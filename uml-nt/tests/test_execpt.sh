@@ -116,12 +116,17 @@ grep -q 'uml_nt_fmap_note(c, va, len, off,' "$S" \
 	|| { echo "FAIL: the common file-map exit does not record (fresh path)"; exit 1; }
 grep -q 'int uml_nt_fmap_covered(void \*conn, unsigned long long va)' "$S" \
 	|| { echo "FAIL: no coverage test"; exit 1; }
-grep -q 'uml_nt_fmap_miss("bad-trap"' "$C" \
+grep -q 'uml_nt_fmap_miss_va((void \*)c, "bad-trap"' "$C" \
 	|| { echo "FAIL: [bad-trap] does not report a coverage miss"; exit 1; }
-grep -q 'uml_nt_fmap_miss("death-map"' "$C" \
+grep -q 'uml_nt_fmap_miss_va((void \*)c, "death-map"' "$C" \
 	|| { echo "FAIL: [death-map] does not report a coverage miss"; exit 1; }
-grep -q '\[execpt\] miss va=0x%llx (no record)' "$S" \
-	|| { echo "FAIL: a miss is not named"; exit 1; }
+# S520: the miss names the VMA behind it (kind/prot/run/off)
+for piece in 'file=%u' 'prot=0x%x' 'kind=%s' 'run=0x%llx' 'off=0x%llx'; do
+	grep -qF "$piece" "$S" || { echo "FAIL: [execpt] miss cannot print $piece"; exit 1; }
+done
+for kind in 'elf-image' 'file-map' 'anon-exec' 'anon' 'stack' 'unknown'; do
+	grep -qF "\"$kind\"" "$S" || { echo "FAIL: kind cannot say $kind"; exit 1; }
+done
 grep -q 'fmap_miss_total=%lu' "$P" \
 	|| { echo "FAIL: the miss total is not printed at death"; exit 1; }
 
