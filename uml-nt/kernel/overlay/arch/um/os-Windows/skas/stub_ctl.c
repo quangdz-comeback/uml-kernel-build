@@ -14881,6 +14881,52 @@ void uml_nt_death_map_dump(void)
 				uml_nt_boot_flag("uml_nt_viewprot", 1),
 				uml_nt_con_tty_set_n());
 		}
+		/* S552 (2): WHAT DID INIT SAY? The five writes' payloads name the
+		 * program and its intent; read them inside the physmem span only. */
+		if (g_img_conn != NULL) {
+			unsigned m = g_img_conn->sc_total < 16 ?
+				     (unsigned)g_img_conn->sc_total : 16u;
+			unsigned j;
+
+			for (j = 0; j < m; j++) {
+				unsigned sl = (unsigned)
+					((g_img_conn->sc_ri - m + j) % 200u);
+				unsigned long long a1 =
+					g_img_conn->sc_ring[sl].a1;
+				unsigned long long n2 =
+					g_img_conn->sc_ring[sl].a2;
+				char pb[96];
+				unsigned k2, nb;
+				int pn;
+
+				if (g_img_conn->sc_ring[sl].nr != 1 ||
+				    n2 == 0 || n2 > 64)
+					continue;
+				if (a1 < 0x60000000ull || a1 >= 0x70000000ull)
+					continue;
+				nb = (unsigned)n2;
+				pn = snprintf(pb, sizeof(pb),
+					      "[sc-write] %u pid=%d len=%u bytes=",
+					      j, g_img_conn->sc_ring[sl].pid,
+					      nb);
+				for (k2 = 0; k2 < nb && pn > 0 &&
+				     pn < (int)sizeof(pb) - 4; k2++) {
+					unsigned char ch =
+						((const unsigned char *)
+						 (uintptr_t)a1)[k2];
+
+					if (ch >= 0x20 && ch < 0x7f)
+						pn += snprintf(pb + pn,
+							       sizeof(pb) - pn,
+							       "%c", ch);
+					else
+						pn += snprintf(pb + pn,
+							       sizeof(pb) - pn,
+							       "<%02x>", ch);
+				}
+				os_info("%s\n", pb);
+			}
+		}
 		os_info("[sc-tail] pid=%lu n=%u ring=%u\n",
 			(unsigned long)c->pid, n, (unsigned)c->sc_ri);
 		if (g_img_conn == NULL || g_img_conn == c) {
@@ -14901,9 +14947,10 @@ void uml_nt_death_map_dump(void)
 				unsigned sl = (unsigned)
 					((g_img_conn->sc_ri - m + j) % 200u);
 
-				os_info("[sc-tail] %u nr=%llu a0=0x%llx "
+				os_info("[sc-tail] %u pid=%d nr=%llu a0=0x%llx "
 					"a1=0x%llx a2=0x%llx ret=%lld "
 					"rip=0x%llx\n", j,
+					g_img_conn->sc_ring[sl].pid,
 					g_img_conn->sc_ring[sl].nr,
 					g_img_conn->sc_ring[sl].a0,
 					g_img_conn->sc_ring[sl].a1,
