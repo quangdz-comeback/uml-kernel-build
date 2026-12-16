@@ -14825,6 +14825,27 @@ void uml_nt_death_map_dump(void)
 	 * ([panic] exc=0), so the rip only records where the thread stood when
 	 * os_dump_core was called. jmpq/(%rdi,%rax,8) there is innocent.
 	 */
+	/* S545 (2): WHY DID PID 1 LEAVE? The conn's syscall ring already holds the
+	 * answers: the last 16 requests and what they returned. Printed at death so
+	 * "ld.so called exit_group early" and "a syscall lied" are distinguishable
+	 * lines. */
+	{
+		unsigned n = c->sc_total < 16 ? (unsigned)c->sc_total : 16u;
+		unsigned i;
+
+		os_info("[sc-tail] pid=%lu n=%u ring=%u\n",
+			(unsigned long)c->pid, n, (unsigned)c->sc_ri);
+		for (i = 0; i < n; i++) {
+			unsigned slot = (unsigned)((c->sc_ri - n + i) % 200u);
+
+			os_info("[sc-tail] %u nr=%llu a0=0x%llx a1=0x%llx "
+				"a2=0x%llx ret=%lld rip=0x%llx\n", i,
+				c->sc_ring[slot].nr, c->sc_ring[slot].a0,
+				c->sc_ring[slot].a1, c->sc_ring[slot].a2,
+				(long long)c->sc_ring[slot].ret,
+				c->sc_ring[slot].rip);
+		}
+	}
 	uml_nt_exc_first_print();	/* S539 (2): the FIRST fault, not the last */
 	uml_nt_xcwr_at_death(rip);
 	uml_nt_view_prot_at_death((void *)c, rip);

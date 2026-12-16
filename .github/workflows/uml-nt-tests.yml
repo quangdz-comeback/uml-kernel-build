@@ -202,6 +202,8 @@ jobs:
           bash uml-nt/tests/test_lastprintk_and_mods.sh
           # S544: the pending decision names the state it reads.
           bash uml-nt/tests/test_con_pending_state.sh
+          # S545: pid 1's exit code and its last 16 syscalls.
+          bash uml-nt/tests/test_init_exit_and_sctail.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -339,6 +341,7 @@ jobs:
             uml-nt/tests/test_callers_unwind.sh \
             uml-nt/tests/test_lastprintk_and_mods.sh \
             uml-nt/tests/test_con_pending_state.sh \
+            uml-nt/tests/test_init_exit_and_sctail.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

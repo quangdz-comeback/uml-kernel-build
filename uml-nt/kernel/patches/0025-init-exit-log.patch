@@ -1,0 +1,38 @@
+From: uml-nt <uml-nt@local>
+Subject: [PATCH] um/exit: name the init exitcode before panic
+
+The referee deaths around init exec end in UML's own panic path
+(vpanic -> panic -> do_exit), and Linux panics from exactly one place in do_exit:
+"Attempted to kill init". Without the exit code and signal on the log, every later
+round is a guess about why pid 1 left.
+
+Prints one line and nothing else:
+  [init-exit] pid=1 code=0x… sig=… comm=…
+
+Signed-off-by: uml-nt <uml-nt@local>
+---
+ kernel/exit.c | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -940,9 +940,18 @@ void __noreturn do_exit(long code)
+ 		 * If the last thread of global init has exited, panic
+ 		 * immediately to get a useable coredump.
+ 		 */
+-		if (unlikely(is_global_init(tsk)))
++		if (unlikely(is_global_init(tsk))) {
++			/* uml-nt S545: the exit code IS the answer. */
++			printk(KERN_ERR "[init-exit] pid=%d code=0x%08x "
++			       "sig=%d comm=%s\n",
++			       tsk->pid,
++			       (unsigned int)(tsk->signal->group_exit_code ?
++					      tsk->signal->group_exit_code :
++					      (int)code),
++			       (int)tsk->exit_signal, tsk->comm);
+ 			panic("Attempted to kill init! exitcode=0x%08x\n",
+ 				tsk->signal->group_exit_code ?: (int)code);
++		}
+ 
+ #ifdef CONFIG_POSIX_TIMERS
+ 		hrtimer_cancel(&tsk->signal->real_timer);
