@@ -12,6 +12,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 Y="$HERE/../kernel/overlay/arch/um/os-Windows/skas/syscall.c"
+M="$HERE/../kernel/overlay/arch/um/os-Windows/elfpt_model.h"
 C="$HERE/../kernel/overlay/arch/um/os-Windows/skas/stub_ctl.c"
 H="$HERE/../kernel/overlay/arch/um/os-Windows/internal.h"
 
@@ -21,12 +22,12 @@ grep -q 'int uml_nt_fmap_prot_for_run' "$H" || { echo "FAIL: not declared"; exit
 grep -q 'pf = uml_nt_fmap_prot_for_run((int)c->pid, va, len);' "$C" \
 	|| { echo "FAIL: [view-prot] still asks one offset"; exit 1; }
 # RX wins over R, RWX wins when X and W mix, and says so
-grep -q 'if (has_x)' "$Y" || { echo "FAIL: no X handling"; exit 1; }
-grep -q 'return UML_NT_PAGE_EXECUTE_READ;	/\* RX beats R \*/' "$Y" \
-	|| { echo "FAIL: X does not force RX"; exit 1; }
-grep -q 'if (has_x && has_w)' "$Y" || { echo "FAIL: no cannot-split case"; exit 1; }
+# S549: the union is a model function (host-tested); X must force RX there
+grep -q 'uml_nt_elfpt_prot_for_span' "$M" || { echo "FAIL: no span union"; exit 1; }
+grep -q 'if (has_x && has_w)' "$M" || { echo "FAIL: no cannot-split case"; exit 1; }
+grep -q 'return 0x20;' "$M" || { echo "FAIL: X does not force RX"; exit 1; }
+grep -q 'return 0x02;' "$M" || { echo "FAIL: rodata no longer R-only"; exit 1; }
 grep -q '\[view-prot\] union-xw=1 why=cannot-split' "$Y" \
 	|| { echo "FAIL: cannot-split is not loud"; exit 1; }
-grep -q 'return UML_NT_PAGE_READONLY;' "$Y" || { echo "FAIL: rodata no longer R-only"; exit 1; }
 
 echo "prot_run_union: text can never be lowered to read-only by a one-offset answer"

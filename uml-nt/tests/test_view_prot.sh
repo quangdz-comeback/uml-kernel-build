@@ -27,7 +27,8 @@ grep -q 'static unsigned uml_nt_view_prot(struct uml_nt_stub_conn \*c,' "$C" \
 grep -q 'if (op->op == UML_NT_FOP_MAP || op->op == UML_NT_FOP_PROTECT)' "$C" \
 	|| { echo "FAIL: the op prot is not derived for MAP/PROTECT"; exit 1; }
 grep -q 'tmp.prot = np;' "$C" || { echo "FAIL: the derived prot is not used"; exit 1; }
-grep -q 'uml_nt_fmap_prot_for((int)c->pid, foff)' "$C" \
+# S547 moved the lookup to the run-union; either call consults the PT_LOAD set
+grep -qE 'uml_nt_fmap_prot_for(_run)?\(\(int\)c->pid' "$C" \
 	|| { echo "FAIL: the PT_LOAD prot is not consulted"; exit 1; }
 grep -q '!(v->flags & UML_NT_VMA_FILE)' "$C" \
 	|| { echo "FAIL: anon runs must keep their prot"; exit 1; }
