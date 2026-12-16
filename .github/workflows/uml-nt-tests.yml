@@ -166,6 +166,8 @@ jobs:
           # S528: the mapping prot comes from its own PT_LOAD (text is RX), and a
           # guest write into text becomes SIGSEGV for that task.
           bash uml-nt/tests/test_ptload_prot.sh
+          # S530: the OP carries the PT_LOAD prot — the view is what a store meets.
+          bash uml-nt/tests/test_view_prot.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -289,6 +291,7 @@ jobs:
             uml-nt/tests/test_xcwr.sh \
             uml-nt/tests/test_xwatch.sh \
             uml-nt/tests/test_ptload_prot.sh \
+            uml-nt/tests/test_view_prot.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

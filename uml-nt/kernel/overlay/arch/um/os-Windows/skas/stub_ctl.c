@@ -2374,6 +2374,76 @@ __uml_setup("uml_nt_stubtest=", uml_nt_stubtest_setup,
 static int viewswap_transition_logged;
 
 /* Push one plan op into the conn's slot. */
+/* S530: THE VIEW'S PROT, not just the VMA's. 529 showed a store into a page whose
+ * VMA said prot=0x20 still succeeded, because [prot-map] changed the VMA/answer
+ * while the stub's VIEW had been mapped RWX and never touched again. The op the
+ * stub applies IS the view's prot — so the op gets the PT_LOAD's prot for a
+ * file-backed run, printed and totalled:
+ *
+ *   [view-prot] run=0x… va=0x… len=0x… wanted=0x… applied=0x… rwx=%d
+ *   [view-prot] total=N rwx_runs=M
+ */
+static unsigned g_view_prot_n;
+static unsigned g_view_rwx_n;
+static struct { unsigned long long va, len; unsigned wanted, applied; } g_view_last[64];
+static unsigned g_view_at;
+
+static unsigned uml_nt_view_prot(struct uml_nt_stub_conn *c,
+				 unsigned long long va, unsigned long long len,
+				 unsigned want)
+{
+	struct uml_nt_vma *v;
+	unsigned long long foff = 0;
+	int pf;
+
+	if (c == NULL || c->mm == NULL)
+		return want;
+	v = uml_nt_vma_find(c->mm, va);
+	if (v == NULL || !(v->flags & UML_NT_VMA_FILE))
+		return want;
+	if (!uml_nt_fmap_off_of((int)c->pid, va, &foff))
+		return want;
+	pf = uml_nt_fmap_prot_for((int)c->pid, foff);
+	if (pf == 0)
+		return want;
+	if (g_view_prot_n++ < 32)
+		os_info("[view-prot] run=0x%llx va=0x%llx len=0x%llx wanted=0x%x "
+			"applied=0x%x rwx=%d\n", v->run_off, va, len, want, pf,
+			pf == UML_NT_PAGE_EXECUTE_READWRITE ? 1 : 0);
+	g_view_last[g_view_at & 63].va = va;
+	g_view_last[g_view_at & 63].len = len;
+	g_view_last[g_view_at & 63].wanted = want;
+	g_view_last[g_view_at & 63].applied = (unsigned)pf;
+	g_view_at++;
+	if (pf == UML_NT_PAGE_EXECUTE_READWRITE)
+		g_view_rwx_n++;
+	return (unsigned)pf;
+}
+
+/* S530 (2): the death page's own view prot, and the totals. */
+void uml_nt_view_prot_at_death(void *conn, unsigned long long va)
+{
+	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
+	unsigned i, found = 0;
+
+	for (i = 0; i < 64 && i < g_view_at; i++) {
+		if (va >= g_view_last[i].va &&
+		    va < g_view_last[i].va + g_view_last[i].len) {
+			os_info("[view-prot] death va=0x%llx applied=0x%x rwx=%d\n",
+				va, g_view_last[i].applied,
+				g_view_last[i].applied ==
+				UML_NT_PAGE_EXECUTE_READWRITE ? 1 : 0);
+			found = 1;
+			break;
+		}
+	}
+	if (!found)
+		os_info("[view-prot] death va=0x%llx no-record\n", va);
+	os_info("[view-prot] total=%u rwx_runs=%u\n", g_view_prot_n,
+		g_view_rwx_n);
+	(void)c;
+}
+
 static void issue_plan_op(struct uml_nt_stub_conn *c,
 			  const struct uml_nt_fault_op *op)
 {
@@ -2403,6 +2473,17 @@ static void issue_plan_op(struct uml_nt_stub_conn *c,
 	d->mapcanary = 0;
 	if (witness_off())
 		c->mc_want = 0;
+	/* S530: a file-backed run's op carries the PT_LOAD's prot. */
+	if (op->op == UML_NT_FOP_MAP || op->op == UML_NT_FOP_PROTECT) {
+		unsigned np = uml_nt_view_prot(c, op->va, op->len, op->prot);
+
+		if (np != op->prot) {
+			struct uml_nt_fault_op tmp = *op;
+
+			tmp.prot = np;
+			op = &tmp;
+		}
+	}
 	switch (op->op) {
 	case UML_NT_FOP_PROTECT:
 		/* VIEW LEDGER: a prot change refreshes every ledger
@@ -14681,6 +14762,7 @@ void uml_nt_death_map_dump(void)
 	 * "no writer seen" plus "the bytes differ from the file" is the proof
 	 * that the write went around our hook (a direct view/memcpy). */
 	uml_nt_xcwr_at_death(rip);
+	uml_nt_view_prot_at_death((void *)c, rip);
 	{
 		unsigned long long f1[2] = {0, 0}, g1[2] = {0, 0};
 		unsigned long long fo = 0;

@@ -84,6 +84,7 @@ int uml_nt_fmap_seg_at(int pid, int i, unsigned long long *off,
 		       unsigned long long *end, int *x, int *w);
 int uml_nt_fmap_seg_pick(int pid, unsigned long long foff);
 void uml_nt_wprot_seg(void *conn, unsigned long long va);
+void uml_nt_view_prot_at_death(void *conn, unsigned long long va);
 void uml_nt_file_content_proof(void *conn, unsigned long long va,
 			       const char *tag);
 
