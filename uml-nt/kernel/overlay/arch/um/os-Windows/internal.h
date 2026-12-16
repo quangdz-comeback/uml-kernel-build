@@ -79,6 +79,11 @@ unsigned long uml_nt_xcwr_total(void);
 void uml_nt_xcwr_at_death(unsigned long long death_va);
 int uml_nt_xw_on(void);
 int uml_nt_fmap_prot_for(int pid, unsigned long long off);
+int uml_nt_fmap_off_of(int pid, unsigned long long va, unsigned long long *foff);
+int uml_nt_fmap_seg_at(int pid, int i, unsigned long long *off,
+		       unsigned long long *end, int *x, int *w);
+int uml_nt_fmap_seg_pick(int pid, unsigned long long foff);
+void uml_nt_wprot_seg(void *conn, unsigned long long va);
 void uml_nt_file_content_proof(void *conn, unsigned long long va,
 			       const char *tag);
 

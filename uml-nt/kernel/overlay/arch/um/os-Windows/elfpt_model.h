@@ -81,10 +81,21 @@ static inline int uml_nt_elfpt_exec_ranges(const unsigned char *ph,
 /* S528: the same walk, but keeping W as well as X — the PROT a file offset
  * deserves comes from the segment that contains it, not from a union. */
 struct uml_nt_elfpt_seg {
-	unsigned long long off, end;
+	unsigned long long off, end;	/* page-aligned file-offset span */
+	unsigned long long bss_from, bss_to;	/* [filesz, memsz): zero-fill */
 	int x, w;
 };
 
+/* S529: LINUX'S RULES, not a naive file range:
+ *   - p_memsz, not p_filesz (the bss tail is part of the segment);
+ *   - page-align start DOWN, end UP (a segment owns every page it touches);
+ *   - the tail [filesz, memsz) is zero-fill — readable and writable;
+ *   - segments are applied IN FILE ORDER and the LATER one wins on a shared
+ *     page, which is exactly what makes the R/RW boundary page writable.
+ * 528 used the raw file range, so libc's `0x60da2f88` (inside the DATA segment
+ * but on a page the R segment also touches) was called read-only and a legal
+ * ld.so store got SIGSEGV. */
+#define UML_NT_ELFPT_PAGE 0x1000ull
 static inline int uml_nt_elfpt_segments(const unsigned char *ph,
 					unsigned int phnum,
 					unsigned int phentsize,
@@ -101,13 +112,19 @@ static inline int uml_nt_elfpt_segments(const unsigned char *ph,
 		unsigned int flags = uml_nt_elfpt_u32(e + 4);
 		unsigned long long off = uml_nt_elfpt_u64(e + 8);
 		unsigned long long filesz = uml_nt_elfpt_u64(e + 32);
+		unsigned long long memsz = uml_nt_elfpt_u64(e + 40);
 
 		if (type != UML_NT_PT_LOAD_)
 			continue;
-		out[n].off = off;
-		out[n].end = off + filesz;
+		if (memsz < filesz)
+			memsz = filesz;
+		out[n].off = off & ~(UML_NT_ELFPT_PAGE - 1);
+		out[n].end = (off + memsz + UML_NT_ELFPT_PAGE - 1) &
+			     ~(UML_NT_ELFPT_PAGE - 1);
 		out[n].x = (flags & 1) ? 1 : 0;	/* PF_X */
 		out[n].w = (flags & 2) ? 1 : 0;	/* PF_W */
+		out[n].bss_from = off + filesz;	/* zero-fill tail starts here */
+		out[n].bss_to = off + memsz;
 		n++;
 	}
 	return n;
@@ -118,20 +135,36 @@ static inline int uml_nt_elfpt_segments(const unsigned char *ph,
 static inline int uml_nt_elfpt_prot_from_segments(
 	const struct uml_nt_elfpt_seg *r, int n, unsigned long long off)
 {
-	int i;
+	int i, picked = -1;
 
-	for (i = 0; i < n; i++) {
-		if (off < r[i].off || off >= r[i].end)
-			continue;
-		if (r[i].x && r[i].w)
-			return 0x40;		/* EXECUTE_READWRITE */
-		if (r[i].x)
-			return 0x20;		/* EXECUTE_READ */
-		if (r[i].w)
-			return 0x04;		/* READWRITE */
-		return 0x02;			/* READONLY */
-	}
-	return 0;
+	/* file order, later wins on a shared page */
+	for (i = 0; i < n; i++)
+		if (off >= r[i].off && off < r[i].end)
+			picked = i;
+	if (picked < 0)
+		return 0;
+	/* the zero-fill tail [filesz, memsz) is readable and writable */
+	if (off >= r[picked].bss_from && off < r[picked].bss_to)
+		return 0x04;
+	if (r[picked].x && r[picked].w)
+		return 0x40;
+	if (r[picked].x)
+		return 0x20;
+	if (r[picked].w)
+		return 0x04;
+	return 0x02;
+}
+
+/* S529 (2): which segment was picked, for [wprot-seg]. */
+static inline int uml_nt_elfpt_picked(const struct uml_nt_elfpt_seg *r, int n,
+				      unsigned long long off)
+{
+	int i, picked = -1;
+
+	for (i = 0; i < n; i++)
+		if (off >= r[i].off && off < r[i].end)
+			picked = i;
+	return picked;
 }
 
 /* Is a FILE OFFSET inside one of the exec ranges? */

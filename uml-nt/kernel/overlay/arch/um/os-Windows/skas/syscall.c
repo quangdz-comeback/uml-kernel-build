@@ -2407,6 +2407,55 @@ int uml_nt_fmap_prot_for(int pid, unsigned long long off)
 	return 0;
 }
 
+/* S529: file offset of a VA in a recorded mapping (1 = found). */
+int uml_nt_fmap_off_of(int pid, unsigned long long va, unsigned long long *foff)
+{
+	struct uml_nt_fmap *m = fmap_for_pid(pid, va);
+
+	if (m == NULL)
+		return 0;
+	*foff = m->file_off + (va - m->start);
+	return 1;
+}
+
+/* S529: the i-th PT_LOAD of the file behind this pid's records. */
+int uml_nt_fmap_seg_at(int pid, int i, unsigned long long *off,
+		       unsigned long long *end, int *x, int *w)
+{
+	int j, k = 0;
+
+	for (j = 0; j < g_fmap_n; j++) {
+		struct uml_nt_fmap *m = &g_fmap[j];
+
+		if (!m->used || m->pid != pid || m->nseg <= 0)
+			continue;
+		if (k == i) {
+			*off = m->seg[i].off;
+			*end = m->seg[i].end;
+			*x = m->seg[i].x;
+			*w = m->seg[i].w;
+			return 1;
+		}
+		k++;
+	}
+	return 0;
+}
+
+int uml_nt_fmap_seg_pick(int pid, unsigned long long foff)
+{
+	int j;
+
+	for (j = 0; j < g_fmap_n; j++) {
+		struct uml_nt_fmap *m = &g_fmap[j];
+
+		if (!m->used || m->pid != pid || m->nseg <= 0)
+			continue;
+		return uml_nt_elfpt_picked(
+			(const struct uml_nt_elfpt_seg *)m->seg, m->nseg, foff);
+	}
+	return -1;
+}
+
 int uml_nt_fmap_covered(void *conn, unsigned long long va)
 {
 	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;

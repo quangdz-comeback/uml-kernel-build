@@ -145,7 +145,13 @@ struct uml_nt_fmap {
 	 * prot can come from the segment that contains it. */
 	int nseg;
 	struct {
+		/* S529b: this MUST mirror struct uml_nt_elfpt_seg field for field —
+		 * the model writes through a cast, and a stale layout here silently
+		 * overwrote the record (referee 49711087908 printed end<off
+		 * segments and picked=-1: the cast wrote six fields into a
+		 * four-field struct). */
 		unsigned long long off, end;
+		unsigned long long bss_from, bss_to;
 		int x, w;
 	} seg[8];
 	int used;

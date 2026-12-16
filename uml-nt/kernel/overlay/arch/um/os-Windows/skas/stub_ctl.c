@@ -10748,10 +10748,17 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 			struct uml_nt_vma *wv =
 				uml_nt_vma_find(c->mm, d->fault_addr);
 
+			/* S529c: WRITABLE means ANY write-capable PAGE_* — 0x04
+			 * READWRITE, 0x08 WRITECOPY **and 0x40 EXECUTE_READWRITE**.
+			 * 527's writers sat on prot=0x40, and 528's filter tested
+			 * only 0x04/0x08, so a legal store into an RWX mapping was
+			 * SIGSEGV'd and the boot died at ~10.6k lines
+			 * (referee 49711087908 / 49712970993). */
 			if (wv != NULL && (wv->flags & UML_NT_VMA_FILE) &&
 			    uml_nt_prot_execable(wv->prot) &&
 			    !(wv->prot & (UML_NT_PAGE_READWRITE |
-					  UML_NT_PAGE_WRITECOPY))) {
+					  UML_NT_PAGE_WRITECOPY |
+					  UML_NT_PAGE_EXECUTE_READWRITE))) {
 				static int wp_n;
 
 				if (wp_n < 16) {
@@ -10762,6 +10769,10 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 						(int)c->pid, d->fault_addr,
 						(unsigned long long)d->regs.rip,
 						wv->start, wv->end, wv->prot);
+					/* S529 (2): WHICH PT_LOAD was picked, and by
+					 * which rule — a boundary page must be the
+					 * LATER segment's, and a bss tail is RW. */
+					uml_nt_wprot_seg(c, d->fault_addr);
 				}
 				force_sig_fault(SIGSEGV, SEGV_ACCERR,
 					(void __user *)(unsigned long)
@@ -14730,6 +14741,44 @@ void uml_nt_file_content_proof(void *conn, unsigned long long va,
 		va, fid, f16[0], f16[1], g16[0], g16[1],
 		got_file ? ((f16[0] == g16[0] && f16[1] == g16[1]) ?
 			    "MATCH" : "MISMATCH") : "NO-FILE");
+}
+
+/* S529: the segment table behind a [wprot] verdict, so "the boundary page was
+ * picked correctly" is a line instead of a claim. */
+void uml_nt_wprot_seg(void *conn, unsigned long long va)
+{
+	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
+	char segs[192];
+	int i, off = 0, picked = -1;
+	unsigned long long foff = 0;
+
+	if (c == NULL)
+		return;
+	/* the file offset of this VA, from the mapping record */
+	if (!uml_nt_fmap_off_of((int)c->pid, va, &foff)) {
+		os_info("[wprot-seg] va=0x%llx segs=? picked=-1 rule=no-record\n",
+			va);
+		return;
+	}
+	segs[0] = 0;
+	for (i = 0; i < 8; i++) {
+		unsigned long long so, se;
+		int sx, sw;
+		int w;
+
+		if (!uml_nt_fmap_seg_at((int)c->pid, i, &so, &se, &sx, &sw))
+			break;
+		w = snprintf(segs + off, sizeof(segs) - (size_t)off,
+			     "%s{off=0x%llx,end=0x%llx,%s%s}", i ? "," : "",
+			     so, se, sx ? "X" : "-", sw ? "W" : "-");
+		if (w <= 0 || off + w >= (int)sizeof(segs))
+			break;
+		off += w;
+	}
+	picked = uml_nt_fmap_seg_pick((int)c->pid, foff);
+	os_info("[wprot-seg] va=0x%llx foff=0x%llx segs=[%s] picked=%d "
+		"rule=%s\n", va, foff, off ? segs : "none", picked,
+		picked < 0 ? "no-segment" : "later-segment-wins");
 }
 
 /* S511: which region does this rip live in? Same vocabulary as [exec-map] and

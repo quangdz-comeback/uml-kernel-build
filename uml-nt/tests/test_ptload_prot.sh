@@ -57,6 +57,33 @@ int main(void)
 	/* the point: text is NEVER writable */
 	CHECK((uml_nt_elfpt_prot_from_segments(r, n, 0x1800) & 0x04) == 0);
 	CHECK(uml_nt_elfpt_segments(0, 3, 56, r, 8) == -1);
+
+	/* S529: LINUX'S BOUNDARY RULES. An R segment and an RW segment that SHARE
+	 * a page: the page belongs to the LATER one (RW), and a bss tail
+	 * [filesz, memsz) is RW as well. */
+	{
+		unsigned char b[2 * 56];
+		struct uml_nt_elfpt_seg q[8];
+		int m;
+
+		memset(b, 0, sizeof(b));
+		/* [0] R at file off 0x0, memsz 0x2000 (touches page 0x1000) */
+		put32(b + 0, 1); put32(b + 4, 4);
+		put64(b + 8, 0x0); put64(b + 32, 0x2000); put64(b + 40, 0x2000);
+		/* [1] RW at file off 0x1000, filesz 0x100, memsz 0x800 */
+		put32(b + 56, 1); put32(b + 60, 6);
+		put64(b + 56 + 8, 0x1000); put64(b + 56 + 32, 0x100);
+		put64(b + 56 + 40, 0x800);
+		m = uml_nt_elfpt_segments(b, 2, 56, q, 8);
+		CHECK(m == 2);
+		/* the shared page 0x1000: LATER segment wins => RW */
+		CHECK(uml_nt_elfpt_prot_from_segments(q, m, 0x1000) == 0x04);
+		/* an offset in the bss tail (0x1100..0x1800) is RW too */
+		CHECK(uml_nt_elfpt_prot_from_segments(q, m, 0x1500) == 0x04);
+		/* page 0 is R only */
+		CHECK(uml_nt_elfpt_prot_from_segments(q, m, 0x800) == 0x02);
+		CHECK(uml_nt_elfpt_picked(q, m, 0x1000) == 1);
+	}
 	if (fails) { printf("ptload_prot: %d failure(s)\n", fails); return 1; }
 	printf("ptload_prot: X⇒RX, W⇒RW, R⇒R — text is never writable\n");
 	return 0;
@@ -80,7 +107,17 @@ grep -q 'force_sig_fault(SIGSEGV, SEGV_ACCERR' "$C" \
 	|| { echo "FAIL: the write does not become a SIGSEGV for the task"; exit 1; }
 grep -q '!(wv->prot & (UML_NT_PAGE_READWRITE |' "$C" \
 	|| { echo "FAIL: [wprot] does not require a read-only-but-exec page"; exit 1; }
+# S529c: EXECUTE_READWRITE (0x40) IS writable — 527's writers were on 0x40
+if ! grep -A6 '!(wv->prot & (UML_NT_PAGE_READWRITE |' "$C" | grep -q 'UML_NT_PAGE_EXECUTE_READWRITE'; then
+	echo "FAIL: [wprot] treats an RWX page as read-only"; exit 1
+fi
 grep -q 'wp_n < 16' "$C" || { echo "FAIL: [wprot] is not capped"; exit 1; }
+# S529: the segment table and the picked index are printed with the verdict
+for piece in '[wprot-seg] va=0x%llx foff=0x%llx segs=[' 'picked=%d' 'rule=%s'; do
+	grep -qF "$piece" "$C" || { echo "FAIL: [wprot-seg] cannot print $piece"; exit 1; }
+done
+grep -q 'uml_nt_wprot_seg(c, d->fault_addr);' "$C" \
+	|| { echo "FAIL: [wprot-seg] is not called"; exit 1; }
 
 # ---- 3b. the death-vma reader must not pass a NULL output ----------
 if grep -q 'uml_nt_fmap_file_read((int)c->pid, rip, (unsigned long long \*)0' "$C"; then
@@ -88,6 +125,11 @@ if grep -q 'uml_nt_fmap_file_read((int)c->pid, rip, (unsigned long long \*)0' "$
 fi
 grep -q 'unsigned long long fo = 0, dbuf\[2\]' "$C" \
 	|| { echo "FAIL: [death-vma] has no buffer for the file bytes"; exit 1; }
+
+# ---- 3c. the record's seg mirror must match the model (S529b) -------
+if ! awk '/int nseg;/,/} seg\[8\];/' "$O/include/syscall.h" | grep -q 'bss_from'; then
+	echo "FAIL: the record's seg struct does not mirror uml_nt_elfpt_seg"; exit 1
+fi
 
 # ---- 4. standing rules ---------------------------------------------
 grep -q 'uml_nt_boot_flag("uml_nt_xw", 0)' "$C" || { echo "FAIL: xw default changed"; exit 1; }
