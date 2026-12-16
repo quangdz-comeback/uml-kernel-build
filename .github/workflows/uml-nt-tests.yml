@@ -177,6 +177,8 @@ jobs:
           # S534: the dump ring is capped at 8 per life, and a broken stdin
           # pipe parks the console instead of killing it.
           bash uml-nt/tests/test_dump_cap_and_con_park.sh
+          # S535: the kernel's own image keeps its prot (the D20 sweep writes it).
+          bash uml-nt/tests/test_view_prot_skip_kernel.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -304,6 +306,7 @@ jobs:
             uml-nt/tests/test_early_death.sh \
             uml-nt/tests/test_death_fault.sh \
             uml-nt/tests/test_dump_cap_and_con_park.sh \
+            uml-nt/tests/test_view_prot_skip_kernel.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

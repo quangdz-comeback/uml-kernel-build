@@ -2414,6 +2414,29 @@ static unsigned uml_nt_view_prot(struct uml_nt_stub_conn *c,
 	v = uml_nt_vma_find(c->mm, va);
 	if (v == NULL || !(v->flags & UML_NT_VMA_FILE))
 		return want;
+	/* S535: THE KERNEL'S OWN IMAGE KEEPS ITS PROT.
+	 *
+	 * 534 closed the bisect with one variable: viewprot=1 -> 577 lines, death
+	 * kernel-image (insn_len+0x296); viewprot=0 -> 29,713 lines. Cause, in
+	 * 532's own words: this run IS the kernel image ([0x60020000,0x60060000),
+	 * pte_write=1), and the D20 sweep (uml_nt_patch_syscalls) writes 0f 0b
+	 * into it. Lowering that run to RX turned the sweep's own store into a
+	 * write fault inside insn_len().
+	 *
+	 * The order matters and is recorded here because this bug will return:
+	 * the sweep runs at exec/physmem setup, BEFORE these MAP/PROTECT ops are
+	 * issued through the stub. So the sweep is not "moved earlier" — it is
+	 * already earlier; what must never happen is lowering a run that the
+	 * sweep still has to write. Kernel image => caller's prot, no exception.
+	 */
+	if (v->start >= 0x60000000ull && v->start < 0x61000000ull) {
+		static int skip_said;
+
+		if (skip_said++ < 8)
+			os_info("[view-prot] skip=1 why=kernel-image va=0x%llx "
+				"wanted=0x%x\n", va, want);
+		return want;
+	}
 	if (!uml_nt_fmap_off_of((int)c->pid, va, &foff))
 		return want;
 	pf = uml_nt_fmap_prot_for((int)c->pid, foff);
