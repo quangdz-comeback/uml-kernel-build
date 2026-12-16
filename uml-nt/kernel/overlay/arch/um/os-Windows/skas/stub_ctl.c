@@ -10740,6 +10740,37 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 		 * the guest's own mapping or the stub's view — and either way it
 		 * arrives HERE as a write fault on a text page, with the fault's
 		 * registers naming it. Lever uml_nt_xw=1, default 0: diagnostic. */
+		/* S528 (3): A GUEST WRITE INTO A READ-ONLY TEXT PAGE IS SIGSEGV,
+		 * exactly as on Linux — not a COW repair, not a VM death. 527 named
+		 * the writers (guest stores into RWX library text); with the prot
+		 * now taken from PT_LOAD the same store faults and lands here. */
+		if (d->fault_type == 1 && c->mm != NULL) {
+			struct uml_nt_vma *wv =
+				uml_nt_vma_find(c->mm, d->fault_addr);
+
+			if (wv != NULL && (wv->flags & UML_NT_VMA_FILE) &&
+			    uml_nt_prot_execable(wv->prot) &&
+			    !(wv->prot & (UML_NT_PAGE_READWRITE |
+					  UML_NT_PAGE_WRITECOPY))) {
+				static int wp_n;
+
+				if (wp_n < 16) {
+					wp_n++;
+					os_info("[wprot] pid=%d va=0x%llx "
+						"rip=0x%llx handled=sigsegv "
+						"vma=[0x%llx,0x%llx) prot=0x%x\n",
+						(int)c->pid, d->fault_addr,
+						(unsigned long long)d->regs.rip,
+						wv->start, wv->end, wv->prot);
+				}
+				force_sig_fault(SIGSEGV, SEGV_ACCERR,
+					(void __user *)(unsigned long)
+					d->fault_addr);
+				d->action = UML_STUB_ACTION_NONE;
+				d->err = 0;
+				return 0;
+			}
+		}
 		if (d->fault_type == 1 && uml_nt_xw_on() && c->mm != NULL) {
 			struct uml_nt_vma *xv =
 				uml_nt_vma_find(c->mm, d->fault_addr);
@@ -14614,11 +14645,14 @@ void uml_nt_death_map_dump(void)
 	 * from a mapping record — so "does the record match the VMA?" is a
 	 * measurement instead of an assumption. */
 	{
-		unsigned long long fo = 0;
+		unsigned long long fo = 0, dbuf[2] = {0, 0};
 		int fid = -1;
 		const char *fn = "?";
-		int got = uml_nt_fmap_file_read((int)c->pid, rip, (unsigned long long *)0,
-						&fo, &fid, &fn);
+		/* S528b: out16 may NOT be NULL — the reader memcpy's into it, and
+		 * a NULL there is a kernel fault in my own instrument
+		 * (referee 49706983737 died at uml_nt_fmap_file_read+0xf3). */
+		int got = uml_nt_fmap_file_read((int)c->pid, rip, dbuf, &fo,
+						&fid, &fn);
 
 		os_info("[death-vma] vma=[0x%llx,0x%llx) file=%s off=0x%llx "
 			"prot=0x%x pte_write=%d run_va=0x%llx "

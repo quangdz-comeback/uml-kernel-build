@@ -2381,6 +2381,32 @@ int uml_nt_fmap_file_read(int pid, unsigned long long va,
 	return 0;
 }
 
+/* S528: the prot a FILE OFFSET deserves, from the PT_LOAD that contains it —
+ * 0 when the file has no record (caller keeps its own prot). */
+int uml_nt_fmap_prot_for(int pid, unsigned long long off)
+{
+	int i;
+
+	for (i = 0; i < g_fmap_n; i++) {
+		struct uml_nt_fmap *m = &g_fmap[i];
+		unsigned long long moff;
+
+		if (!m->used || m->pid != pid || m->nseg <= 0)
+			continue;
+		/* the record's file starts at m->file_off for m->start */
+		moff = m->file_off + (off - m->file_off);
+		{
+			int pr = uml_nt_elfpt_prot_from_segments(
+				(const struct uml_nt_elfpt_seg *)m->seg,
+				m->nseg, moff);
+
+			if (pr != 0)
+				return pr;
+		}
+	}
+	return 0;
+}
+
 int uml_nt_fmap_covered(void *conn, unsigned long long va)
 {
 	struct uml_nt_stub_conn *c = (struct uml_nt_stub_conn *)conn;
@@ -2601,11 +2627,16 @@ static void uml_nt_fmap_note_tag(struct uml_nt_stub_conn *c,
 				loff_t pos1 = (loff_t)phoff;
 
 				if (kernel_read(f, phb, (size_t)need, &pos1)
-				    == (long long)need)
+				    == (long long)need) {
 					m->nexec = uml_nt_elfpt_exec_ranges(
 						phb, phnum, phentsize,
 						(struct uml_nt_elfpt_range *)
 							m->exec, 8);
+					m->nseg = uml_nt_elfpt_segments(
+						phb, phnum, phentsize,
+						(struct uml_nt_elfpt_seg *)
+							m->seg, 8);
+				}
 			}
 		}
 	}
@@ -3053,6 +3084,28 @@ rollback_chunks:
 	 * generic. */
 	uml_nt_fmap_note(c, va, len, off,
 			 fd_empty(fdesc) ? NULL : fd_file(fdesc));
+	/* S528: THE MAPPING'S PROT COMES FROM ITS OWN PT_LOAD. 527 showed 16
+	 * guest stores into file-backed+PF_X pages whose VMA was 0x40 (RWX):
+	 * the union-privileged view let a guest write into library text. The
+	 * file offset now decides — X-only ⇒ EXECUTE_READ, W ⇒ READWRITE,
+	 * R-only ⇒ READONLY — so PROT_EXEC no longer buys write access. */
+	{
+		int pf = uml_nt_fmap_prot_for((int)c->pid, off);
+
+		if (pf != 0 && (lprot & (SC_PROT_WRITE | SC_PROT_EXEC))) {
+			static int pm_n;
+
+			if (pm_n < 8) {
+				pm_n++;
+				os_info("[prot-map] va=0x%llx len=0x%llx "
+					"prot_from_pf=0x%x guest_prot=0x%x "
+					"pg_prot=0x%x off=0x%llx\n", va, len,
+					(unsigned)pf, (unsigned)lprot,
+					(unsigned)pf, off);
+			}
+			lprot = (u32)pf;
+		}
+	}
 	os_info("[syscall] mmap file 0x%llx+%llu prot=0x%x -> %s 0x%llx "
 		"off=0x%llx (size %llu)%s\n", map_start, len, lprot,
 		(kind == 0) ? "fresh" : "refill", va, off, fsize,

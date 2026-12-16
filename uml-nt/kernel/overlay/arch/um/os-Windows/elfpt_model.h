@@ -78,6 +78,62 @@ static inline int uml_nt_elfpt_exec_ranges(const unsigned char *ph,
 	return n;
 }
 
+/* S528: the same walk, but keeping W as well as X — the PROT a file offset
+ * deserves comes from the segment that contains it, not from a union. */
+struct uml_nt_elfpt_seg {
+	unsigned long long off, end;
+	int x, w;
+};
+
+static inline int uml_nt_elfpt_segments(const unsigned char *ph,
+					unsigned int phnum,
+					unsigned int phentsize,
+					struct uml_nt_elfpt_seg *out, int max)
+{
+	unsigned int i;
+	int n = 0;
+
+	if (ph == 0 || phentsize < 56 || max <= 0)
+		return -1;
+	for (i = 0; i < phnum && n < max; i++) {
+		const unsigned char *e = ph + (unsigned long)i * phentsize;
+		unsigned int type = uml_nt_elfpt_u32(e);
+		unsigned int flags = uml_nt_elfpt_u32(e + 4);
+		unsigned long long off = uml_nt_elfpt_u64(e + 8);
+		unsigned long long filesz = uml_nt_elfpt_u64(e + 32);
+
+		if (type != UML_NT_PT_LOAD_)
+			continue;
+		out[n].off = off;
+		out[n].end = off + filesz;
+		out[n].x = (flags & 1) ? 1 : 0;	/* PF_X */
+		out[n].w = (flags & 2) ? 1 : 0;	/* PF_W */
+		n++;
+	}
+	return n;
+}
+
+/* The PAGE_* a file offset deserves, from the segment containing it. Returns 0
+ * when no segment covers the offset (caller keeps its own prot). */
+static inline int uml_nt_elfpt_prot_from_segments(
+	const struct uml_nt_elfpt_seg *r, int n, unsigned long long off)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		if (off < r[i].off || off >= r[i].end)
+			continue;
+		if (r[i].x && r[i].w)
+			return 0x40;		/* EXECUTE_READWRITE */
+		if (r[i].x)
+			return 0x20;		/* EXECUTE_READ */
+		if (r[i].w)
+			return 0x04;		/* READWRITE */
+		return 0x02;			/* READONLY */
+	}
+	return 0;
+}
+
 /* Is a FILE OFFSET inside one of the exec ranges? */
 static inline int uml_nt_elfpt_offset_exec(const struct uml_nt_elfpt_range *r,
 					   int n, unsigned long long off)

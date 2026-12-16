@@ -141,6 +141,13 @@ struct uml_nt_fmap {
 	struct {
 		unsigned long long off, end, vaddr;
 	} exec[8];
+	/* S528: and the full PT_LOAD set (x/w per segment) so a file mapping's
+	 * prot can come from the segment that contains it. */
+	int nseg;
+	struct {
+		unsigned long long off, end;
+		int x, w;
+	} seg[8];
 	int used;
 };
 
