@@ -87,13 +87,16 @@ python3 "$ROOT/tools/series_apply.py" --tree "$TREE" --series "$SERIES" \
 	| sed 's/^/[rotation] /'
 clean=$(awk -F'\t' '$3=="ok"' "$SUMM" | wc -l)
 failed=$(awk -F'\t' '$3=="fail"' "$SUMM" | wc -l)
-laddered=$(awk -F'\t' '$3=="ok" && $2!="strict(-C3)" && $2!="already"' "$SUMM" | wc -l)
 already=$(awk -F'\t' '$2=="already"' "$SUMM" | wc -l)
-leveltab=$(awk -F'\t' '$3=="ok" && $2!="strict(-C3)" && $2!="already" {print "  " $1 " -> " $2}' "$SUMM")
+skipped=$(awk -F'\t' '$2 ~ /^skipped/' "$SUMM" | wc -l)
+laddered=$(awk -F'\t' '$3=="ok" && $2!="strict(-C3)" && $2!="already" && $2 !~ /^skipped/' "$SUMM" | wc -l)
+leveltab=$(awk -F'\t' '$3=="ok" && $2!="strict(-C3)" && $2!="already" && $2 !~ /^skipped/ {print "  " $1 " -> " $2}' "$SUMM")
+gatedtab=$(awk -F'\t' '$2 ~ /^skipped/ {print "  " $1 " -> " $2}' "$SUMM")
 rm -f "$SUMM"
 
-echo "[rotation] summary clean=$clean strict=$((clean-laddered-already)) laddered=$laddered already=$already failed=$failed"
+echo "[rotation] summary clean=$clean strict=$((clean-laddered-already-skipped)) laddered=$laddered already=$already skipped=$skipped failed=$failed"
 [ -n "$leveltab" ] && printf "[rotation] ladder:\n%s\n" "$leveltab"
+[ -n "$gatedtab" ] && printf "[rotation] gated-out:\n%s\n" "$gatedtab"
 [ "$failed" = 0 ] && echo "[rotation] verdict: CLEAN — the series applies to $V" \
 	|| echo "[rotation] verdict: NOT CLEAN — make the series tolerant (ARCHITECTURE D30), do not rewrite the overlay"
 [ "$failed" = 0 ]

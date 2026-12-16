@@ -60,6 +60,49 @@ def run(cmd: list[str], cwd: str | None = None) -> tuple[int, str]:
     return p.returncode, (p.stdout + p.stderr)
 
 
+def tree_major(tree: str) -> int:
+    """The tree's VERSION number from its top Makefile (0 when unknown)."""
+    try:
+        with open(os.path.join(tree, "Makefile"), errors="replace") as f:
+            for line in f:
+                m = re.match(r"^VERSION\s*=\s*(\d+)", line)
+                if m:
+                    return int(m.group(1))
+    except OSError:
+        pass
+    return 0
+
+
+def patch_gate(patch: str) -> str:
+    """A patch may declare `# uml_nt_version: <op><n>` (op in <, <=, >=, >, =).
+
+    D30 does not allow one hunk to be faked across a real API change, so a
+    version-specific port carries its gate in the body and the applier honours it
+    loudly: the patch is SKIPPED (a counted, printed outcome), never silently
+    applied to the wrong base.
+    """
+    try:
+        with open(patch, errors="replace") as f:
+            for line in f:
+                m = re.match(r"^#\s*uml_nt_version:\s*([<>=]+)\s*(\d+)\s*$", line)
+                if m:
+                    return m.group(1) + m.group(2)
+    except OSError:
+        pass
+    return ""
+
+
+def gate_ok(gate: str, major: int) -> bool:
+    if not gate or major == 0:
+        return True
+    m = re.match(r"^([<>=]+)(\d+)$", gate)
+    if not m:
+        return True
+    op, n = m.group(1), int(m.group(2))
+    return {"<": major < n, "<=": major <= n, ">": major > n,
+            ">=": major >= n, "=": major == n, "==": major == n}.get(op, True)
+
+
 def patch_files(patch: str) -> list[str]:
     """Files a patch touches, from its --- a/ lines."""
     out: list[str] = []
@@ -209,6 +252,12 @@ def already_applied(tree: str, patch: str) -> bool:
 
 def apply_one(tree: str, patch: str, reference: str, strict: bool) -> Result:
     res = Result(patch=os.path.basename(patch), files=patch_files(patch))
+    gate = patch_gate(patch)
+    if gate and not gate_ok(gate, tree_major(tree)):
+        res.level = f"skipped(version {gate})"
+        res.ok = True		# not applicable here, and saying so is the answer
+        res.detail = f"gate {gate} vs tree major {tree_major(tree)}"
+        return res
     if already_applied(tree, patch):
         res.level = "already"
         res.ok = True
@@ -283,13 +332,15 @@ def main() -> int:
 
     clean = sum(1 for r in results if r.ok)
     already = [r for r in results if r.ok and r.level == "already"]
+    skipped = [r for r in results if r.ok and r.level.startswith("skipped")]
     laddered = [r for r in results
-                if r.ok and r.level not in (RUNGS[0], "already")]
+                if r.ok and r.level not in (RUNGS[0], "already")
+                and not r.level.startswith("skipped")]
     failed = [r for r in results if not r.ok]
     print(f"[series] summary clean={clean}/{len(results)} "
           f"strict={sum(1 for r in results if r.ok and r.level == RUNGS[0])} "
           f"laddered={len(laddered)} already={len(already)} "
-          f"failed={len(failed)}")
+          f"skipped={len(skipped)} failed={len(failed)}")
     for r in laddered:
         print(f"[series] level {r.patch}: {r.level}")
     for r in failed:

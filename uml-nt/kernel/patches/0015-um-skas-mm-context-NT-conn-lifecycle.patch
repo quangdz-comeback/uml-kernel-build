@@ -1,3 +1,6 @@
+# uml_nt_version: <7
+# uml-nt (D30): this hunk is written against the 6.x text; the 7.x port is
+# 0028-7x-*.patch and carries the mirror gate.
 um: skas mm-context NT lifecycle (mm_id nt_conn + mmu.c OS_WINDOWS paths)
 
 uml-nt S1: under CONFIG_OS_WINDOWS the mm context carries a kzalloc'd

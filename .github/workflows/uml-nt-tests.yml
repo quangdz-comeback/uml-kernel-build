@@ -235,6 +235,8 @@ jobs:
           # S559: the ladder rungs, the verifier, and apply.sh unchanged on a
           # clean series.
           python3 uml-nt/tests/test_series_ladder.py
+          # S560: the three 7.x ports, their gates, and the verifier.
+          python3 uml-nt/tests/test_series_ports.py
           bash uml-nt/tests/test_apply_sh_strict_unchanged.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
