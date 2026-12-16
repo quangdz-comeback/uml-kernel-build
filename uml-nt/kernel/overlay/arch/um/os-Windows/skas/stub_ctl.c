@@ -2449,7 +2449,8 @@ static unsigned uml_nt_view_prot(struct uml_nt_stub_conn *c,
 	}
 	if (!uml_nt_fmap_off_of((int)c->pid, va, &foff))
 		return want;
-	pf = uml_nt_fmap_prot_for((int)c->pid, foff);
+	/* S547: the UNION over the whole run, not one offset's answer. */
+	pf = uml_nt_fmap_prot_for_run((int)c->pid, va, len);
 	if (pf == 0)
 		return want;
 	if (g_view_prot_n++ < 32)

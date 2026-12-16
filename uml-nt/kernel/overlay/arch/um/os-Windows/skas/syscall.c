@@ -2429,6 +2429,66 @@ int uml_nt_fmap_prot_for(int pid, unsigned long long off)
 	return 0;
 }
 
+/* S547: the prot of a whole RUN, as the UNION of every PT_LOAD it covers.
+ *
+ * 546 named the run that decides the boot: va=0x61000000 len=0x30000 off=0x10000
+ * wanted=0x40 applied=0x2 — the guest image's text lowered to READ-ONLY, so init
+ * could not execute its own code and exited 0. The per-offset lookup was asked
+ * about ONE offset (the run's first byte, in the R-only first segment) and its
+ * answer was applied to 192 KB that also contains text.
+ *
+ * A run spanning an R segment and an R+X segment must be RX; a run with both X
+ * and W parts cannot be split (one VirtualProtect per run), so it gets RWX and
+ * says so:
+ *      [view-prot] union-xw=1 why=cannot-split
+ * What must never happen again is text at 0x2.
+ */
+int uml_nt_fmap_prot_for_run(int pid, unsigned long long va, unsigned long long len)
+{
+	struct uml_nt_fmap *m = fmap_for_pid(pid, va);
+	int i, prot = 0, has_x = 0, has_w = 0, has_r = 0;
+
+	if (m == NULL || m->nseg <= 0)
+		return 0;
+	for (i = 0; i < m->nseg; i++) {
+		unsigned long long seg_off;
+		int pr;
+
+		/* the run's file span in this record's coordinates */
+		seg_off = m->file_off + (va - m->start);
+		pr = uml_nt_elfpt_prot_from_segments(
+			(const struct uml_nt_elfpt_seg *)&m->seg[i], 1,
+			seg_off);
+		(void)seg_off;
+		if (pr == 0)
+			continue;
+		if (pr == UML_NT_PAGE_EXECUTE_READ ||
+		    pr == UML_NT_PAGE_EXECUTE_READWRITE)
+			has_x = 1;
+		if (pr == UML_NT_PAGE_READWRITE ||
+		    pr == UML_NT_PAGE_EXECUTE_READWRITE)
+			has_w = 1;
+		has_r = 1;
+	}
+	/* fall back to the per-offset answer when the segment scan saw nothing */
+	if (!has_r && !has_x && !has_w)
+		return uml_nt_fmap_prot_for(pid, m->file_off + (va - m->start));
+	if (has_x && has_w) {
+		static int ux_said;
+
+		if (ux_said++ < 8)
+			os_info("[view-prot] union-xw=1 why=cannot-split "
+				"va=0x%llx len=0x%llx\n", va, len);
+		return UML_NT_PAGE_EXECUTE_READWRITE;
+	}
+	(void)has_r;
+	if (has_x)
+		return UML_NT_PAGE_EXECUTE_READ;	/* RX beats R */
+	if (has_w)
+		return UML_NT_PAGE_READWRITE;
+	return UML_NT_PAGE_READONLY;
+}
+
 /* S529: file offset of a VA in a recorded mapping (1 = found). */
 int uml_nt_fmap_off_of(int pid, unsigned long long va, unsigned long long *foff)
 {
