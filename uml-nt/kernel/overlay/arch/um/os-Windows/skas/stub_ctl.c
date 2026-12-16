@@ -2571,15 +2571,28 @@ static void issue_plan_op(struct uml_nt_stub_conn *c,
 	d->mapcanary = 0;
 	if (witness_off())
 		c->mc_want = 0;
-	/* S530: a file-backed run's op carries the PT_LOAD's prot. */
+	/* S530: a file-backed run's op carries the PT_LOAD's prot.
+	 *
+	 * S557: THE EFFECTIVE COPY LIVES AT FUNCTION SCOPE. 530 wrote
+	 *     struct uml_nt_fault_op tmp = *op;  tmp.prot = np;  op = &tmp;
+	 * inside this if-block, so after the block closed `op` pointed into a dead
+	 * frame and `switch (op->op)` read stack garbage. The artifact log of
+	 * 49826369207 shows the single branch that ran:
+	 *     [view-prot] run=0x1700000 va=0x60a00000 len=0x70000 wanted=0x40 applied=0x4
+	 *     stub: UnmapViewOfFile(0) failed (487)        <- garbage op->op == UNMAP
+	 *     [stubtest] stub op FAILED (pid 5176) — killing
+	 *     [term] SELF-KILL → [init-exit] code=0x0 → panic "Attempted to kill init"
+	 * i.e. the whole init-exit / death-map / rip family is downstream of a
+	 * dangling pointer, not of anything the guest did. */
+	struct uml_nt_fault_op effective;
+
 	if (op->op == UML_NT_FOP_MAP || op->op == UML_NT_FOP_PROTECT) {
 		unsigned np = uml_nt_view_prot(c, op->va, op->len, op->prot);
 
 		if (np != op->prot) {
-			struct uml_nt_fault_op tmp = *op;
-
-			tmp.prot = np;
-			op = &tmp;
+			effective = *op;
+			effective.prot = np;
+			op = &effective;
 		}
 	}
 	switch (op->op) {
