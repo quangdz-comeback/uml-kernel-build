@@ -688,6 +688,34 @@ jobs:
             sleep 5
           done
           logman.exe stop umlnt -ets >/dev/null 2>&1 || true
+          # S531: THE EARLY-DEATH CLASS EATS EVERY MEASUREMENT, so it leaves a
+          # fingerprint instead of a mystery: the tail of the attempt that died
+          # is printed HERE (the job log is what a reader looks at first), and a
+          # second run with the stub's own self-minidump at 200 ms is taken while
+          # the wreck is still on the bench.
+          lines=$(wc -l < systemd.log 2>/dev/null || echo 0)
+          if [ "$code" -ne 0 ] && [ "$code" -ne 124 ] && [ "$code" -ne 137 ] &&
+             [ "$lines" -lt 1000 ]; then
+            echo "[early-death] attempt=$attempt rc=$code lines=$lines tail:"
+            tail -40 systemd.log | sed 's/^/[early-death] | /'
+            echo "[early-death] re-running with UML_NT_DUMP_MS=200 (self-minidump)"
+            set +e
+            UML_NT_DUMP_MS=200 bash bounded-run.sh 90 ./launcher.exe ../../build/vmlinux \
+              < <(exec sleep 90) \
+              "uml_nt_stub=$(cygpath -w "$(pwd)/../stub/stub.exe")" \
+              "ubd0=$(cygpath -w ../../rootfs-img/base-debian-bookworm.img)" \
+              "mem=${{ inputs.mem_mb || '192' }}M" "root=98:0" "rw" \
+              "SYSTEMD_LOG_TARGET=console" "SYSTEMD_LOG_LOCATION=1" \
+              "uml_nt_ab=${{ inputs.ab || '0' }}" \
+              "uml_nt_dhyg=${{ inputs.dhyg || '0' }}" \
+              "uml_nt_deathmap=${{ inputs.deathmap || '1' }}" \
+              "uml_nt_xw=${{ inputs.xw || '0' }}" \
+              > systemd-dump.log 2>&1
+            set -e
+            echo "[early-death] dump-run rc=$? lines=$(wc -l < systemd-dump.log 2>/dev/null || echo 0)"
+            ls -la dumps/*.dmp 2>/dev/null | head -5 || echo "[early-death] no dmp written"
+            tail -20 systemd-dump.log 2>/dev/null | sed 's/^/[early-death] dmp| /' || true
+          fi
           cat etw-trace.log 2>/dev/null || true
           echo "launcher exit: $code (124 = still running at timeout — expected while systemd boots)"
           echo "--- first 25 log lines (ubd attach / early boot) ---"

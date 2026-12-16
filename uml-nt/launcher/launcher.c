@@ -77,6 +77,16 @@ static void die(const char *what, unsigned long gle)
  */
 static HANDLE g_job;	/* S523: declared before its first use in [lch] */
 
+static int lch_exit_rc;		/* S531 */
+extern int lch_hook_calls;	/* S531: called by launcher_dump, defined below */
+
+static void lch_exit_print(void)
+{
+	fprintf(stderr, "[lch] exit child_rc=%d self_rc=%d\n",
+		lch_hook_calls, lch_exit_rc);
+	fflush(stderr);
+}
+
 static void lch_phase(const char *phase)
 {
 	fprintf(stderr, "[lch] phase=%s pid=%lu job=%p\n", phase,
@@ -162,8 +172,11 @@ static void create_boot_job(void)
  * it. This one runs in a different process and outlives the target. */
 int (*uml_nt_dump_hook)(unsigned long pid);
 
+int lch_hook_calls;	/* S531: how many child deaths the kernel reported */
+
 static int launcher_dump(unsigned long pid)
 {
+	lch_hook_calls++;
 	typedef BOOL (WINAPI *mwd_t)(HANDLE, DWORD, HANDLE, int, void *, void *,
 				     void *);
 	static mwd_t mwd;
@@ -663,6 +676,7 @@ int main(int argc, char **argv)
 			g_physmem_size >> 20, g_band_size >> 20, ceil >> 20);
 	}
 	SetUnhandledExceptionFilter(lch_filter);	/* S523 */
+	atexit(lch_exit_print);			/* S531 */
 	lch_phase("start");
 	create_boot_job();
 	lch_phase("job");
@@ -825,6 +839,10 @@ int main(int argc, char **argv)
 	cur -= 16;
 	*(struct uml_boot_info **)cur = bi;
 
+	/* S531 (3): a final breadcrumb with the numbers the OS will report, and a
+	 * last-chance line if the kernel's dump hook ever ran. "[lch] exit" in a
+	 * crash's tail means the launcher's own main returned; its ABSENCE means
+	 * the process died inside (rc=139 arrives with no such line). */
 	lch_phase("jump");
 	fprintf(stderr, "[launcher] jumping to kernel: entry=0x%llx "
 			"rsp=0x%llx\n", (unsigned long long)entry,
