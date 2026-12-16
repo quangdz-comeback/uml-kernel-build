@@ -12,6 +12,12 @@ is never rewritten. The ladder, modelled on the ARM port's applier:
                                       patch applied to the reference file, then
                                       git merge-file ours/base/theirs)
 
+Measured while writing this: rungs 1-4 are content-searching, so rung 5 only ever
+fires when the base ALREADY diverged at the very lines the patch changes — and
+then git merge-file reports a conflict, which the tool surfaces as "needs a human
+port". That is the rung's real value: it produces the evidence instead of a
+silently wrong tree.
+
 Every rung result is VERIFIED before it is accepted: every added line the patch
 declares must be present in the target file (this is what catches a merge that
 "applied" but dropped a line). Failures are reported with file, hunk and the
@@ -171,9 +177,12 @@ def try_merge3(tree: str, patch: str, reference: str) -> tuple[bool, str]:
             shutil.copy(ref, theirs)
             # apply the patch to a mini-tree holding just the reference file
             mini = os.path.join(td, "mini")
-            os.makedirs(os.path.dirname(os.path.join(mini, rel)) or mini,
-                        exist_ok=True)
-            shutil.copy(ref, os.path.join(mini, rel))
+            for other in files:
+                src = os.path.join(reference, other)
+                dst2 = os.path.join(mini, other)
+                if os.path.exists(src):
+                    os.makedirs(os.path.dirname(dst2) or mini, exist_ok=True)
+                    shutil.copy(src, dst2)
             rc, out = run(["patch", "-p1", "--fuzz=3", "--forward", "-i",
                            os.path.abspath(patch)], cwd=mini)
             if rc != 0 or "FAILED" in out:
@@ -181,11 +190,12 @@ def try_merge3(tree: str, patch: str, reference: str) -> tuple[bool, str]:
             shutil.copy(os.path.join(mini, rel), theirs)
             shutil.copy(dst, ours)
             rc, out = run(["git", "merge-file", "-p", "--quiet", ours, base, theirs])
-            log.append(f"{rel}")
             if rc != 0:
-                continue          # conflict for this file; others may merge
+                return False, (f"merge3 conflict in {rel} (git merge-file "
+                               f"rc={rc}) — this patch needs a human port")
             with open(dst, "w") as f:
                 f.write(out)
+            log.append(f"{rel}")
     return True, "merged " + ", ".join(log)
 
 
@@ -205,7 +215,9 @@ def apply_one(tree: str, patch: str, reference: str, strict: bool) -> Result:
         return res
     rungs = RUNGS[:1] if strict else RUNGS
     drift = patch_hunks(patch)
+    last_level = "none"
     for level in rungs:
+        last_level = level
         if level.startswith("strict"):
             ok, out = try_git_apply(tree, patch, 3)
         elif level.startswith("context1"):
@@ -231,7 +243,7 @@ def apply_one(tree: str, patch: str, reference: str, strict: bool) -> Result:
             res.detail = "drift: " + ", ".join(
                 f"{f}#hunks{drift.get(f, [])}" for f in res.files)
         return res
-    res.level = "none"
+    res.level = last_level if last_level != RUNGS[0] else "none"
     res.detail = res.detail or "every rung failed"
     return res
 

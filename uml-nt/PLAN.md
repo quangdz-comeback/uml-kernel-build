@@ -32,25 +32,29 @@ Kết quả phải đọc được như một câu: `summary clean=N already=M f
 | LTS-next (7.2.x) | `https://www.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc` | **7.2.15** | 2026-12-16 |
 | stable mới (7.3.x) | `https://www.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc` | **7.3.9** | 2026-12-16 |
 
-Pre-check kết quả (cùng ngày, `tools/rotation-check.sh`, cache
-`/home/exedev/work/rot-cache`):
+Pre-check kết quả — đo bằng `tools/rotation-check.sh` + **ladder** (`tools/series_apply.py`,
+rungs `git apply -C3 → -C1 → -C0 → patch --fuzz=3 → merge3` với `kernel/reference/`
+pristine 864 KB), cache `/home/exedev/work/rot-cache`:
 
-| version | clean | already | failed | verdict |
-|---|---|---|---|---|
-| **6.18.68** | 23 | 0 | 0 | **CLEAN — series apply 23/23** |
-| **7.3.9** | 20 | 0 | **3** | **NOT CLEAN** — xem REPORT 558b |
+| version | clean | strict | laddered | failed | verdict |
+|---|---|---|---|---|---|
+| **6.18.68** | 23 | 23 | 0 | 0 | **CLEAN** |
+| **7.2.15** (LTS-next) | 20 | 19 | **1** | **3** | **NOT CLEAN** |
+| **7.3.9** (stable) | 20 | 19 | **1** | **3** | **NOT CLEAN** |
 
-Patch fail trên 7.3.9 (đo, **chưa sửa** theo D30):
+Ladder đã cứu được 1 patch trên cả 7.x:
+`0002-um-Makefile-include-Makefile-os-Windows-when-CONFIG_OS_WINDOWS.patch` → **`context1(-C1)`**.
 
-| patch | file | hunk |
+Ba patch còn lại **conflict thật** (merge3 báo `git merge-file rc=1`) — việc của M5.7, không ép:
+
+| patch | file | bằng chứng drift |
 |---|---|---|
-| `0003-x86-um-Makefile-select-os-Windows-dir.patch` | `arch/x86/um/Makefile` | 1 (FAILED at 9) |
-| `0010-um-kernel-mem-brk-from-image-end.patch` | `arch/um/kernel/mem.c` | 1 (FAILED at 71) |
-| `0015-um-skas-mm-context-NT-conn-lifecycle.patch` | `arch/um/include/shared/skas/mm_id.h` | 1 (FAILED at 17) + 3 (FAILED at 109) |
+| `0003-x86-um-Makefile-select-os-Windows-dir.patch` | `arch/x86/um/Makefile` | 7.x đã có `OS_DIR`-less `subarch.o os-Linux/`; patch chèn block `OS_DIR := os-Linux` + `$(OS_DIR)/` |
+| `0010-um-kernel-mem-brk-from-image-end.patch` | `arch/um/kernel/mem.c` | 7.x đổi `brk_end = (unsigned long) UML_ROUND_UP(sbrk(0));` → `brk_end = PAGE_ALIGN((unsigned long) sbrk(0));` (API drift) |
+| `0015-um-skas-mm-context-NT-conn-lifecycle.patch` | `skas/mm_id.h`, `skas/mmu.c` | `mm_id.h`@17 + `mmu.c` conflict trong `merge3` |
 
-⇒ **M5.7 nên nhắm 6.18.68** (longterm, series sạch 23/23). 7.3.9 cần series tolerant
-(ladder `-C3/-C1/-C0/merge3`) cho 3 patch trên — làm ở round riêng, có test, không
-sửa overlay.
+⇒ **M5.7 nhắm 6.18.68** (longterm, series sạch 23/23, không cần ladder). 7.2.x/7.3.x cần
+port ba patch trên (theo D30: sửa SERIES, không sửa overlay) ở round riêng có test.
 
 > Không chép số vào docs như sự thật: số chỉ có giá trị kèm ngày và URL đã đọc.
 

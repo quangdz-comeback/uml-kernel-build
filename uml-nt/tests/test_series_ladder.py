@@ -8,7 +8,8 @@ pre-ladder applier (which had one rung and no verifier).
 Cases:
   1  a patch whose context drifted by one outer line   -> context1(-C1)
   2  a patch whose context drifted entirely            -> context0(-C0)
-  3  a patch only a three-way merge can place          -> merge3
+  3  a patch whose lines upstream already changed      -> merge3 CONFLICT, which
+     (the rung's real job: it says "a human must port this", with the conflict)
   4  --strict refuses to climb (the pin's path)
   5  verify() catches an added line that did not land
   6  an already-applied tree re-runs as `already`
@@ -118,8 +119,9 @@ def case_merge3():
         write(os.path.join(tree, "f.txt"),
               MOD_BASE.replace("m5\n", "M5-tree\n"))
         r = SA.apply_one(tree, p, ref, False)
-        check("merge3: rung merge3 chosen", r.ok and r.level == "merge3",
-              f"level={r.level} {r.detail}")
+        check("merge3: a diverged line is reported as needing a human port",
+              (not r.ok) and r.level == "merge3" and "human port" in r.detail,
+              f"level={r.level} ok={r.ok} {r.detail}")
 
 
 def case_strict():
