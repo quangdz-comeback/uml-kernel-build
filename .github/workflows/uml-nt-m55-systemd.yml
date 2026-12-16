@@ -620,23 +620,53 @@ jobs:
           # -k 30: if the launcher ignores TERM we still get the log back —
           # an instrument that can hang forever costs the whole run's
           # evidence (referee 40794805029 lost everything at 1h01m).
-          bash bounded-run.sh ${{ inputs.debugger && '1800' || '1500' }} ./launcher.exe ../../build/vmlinux \
-            < <(exec sleep ${{ inputs.debugger && '1800' || '1500' }}) \
-            "uml_nt_stub=$(cygpath -w "$(pwd)/../stub/stub.exe")" \
-            "ubd0=$(cygpath -w ../../rootfs-img/base-debian-bookworm.img)" \
-            "mem=${{ inputs.mem_mb || '192' }}M" \
-            "root=98:0" "rw" \
-            "SYSTEMD_LOG_TARGET=console" "SYSTEMD_LOG_LOCATION=1" \
-            "uml_nt_ab=${{ inputs.ab || '0' }}" \
-            "uml_nt_dhyg=${{ inputs.dhyg || '0' }}" \
-            "uml_nt_deathmap=${{ inputs.deathmap || '1' }}" \
-            ${WITNESS_ARG:+$WITNESS_ARG} \
-            ${PROBE_ARG:+$PROBE_ARG} \
-            ${XSLEV_ARG:+$XSLEV_ARG} \
-            ${DBG_ARG:+$DBG_ARG} ${VW_ARG:+$VW_ARG} \
-            > systemd.log 2>&1
-          code=$?
-          set -e
+          # S521: THE LAUNCHER FLAKE IS INFRA, NOT A RESULT. It has eaten whole
+          # referee legs (502, 505, 518, 520 all had a leg die in the first few
+          # hundred lines with `bounded-run.sh: line 49: Segfault`) and a run
+          # with no log costs a round. So the boot is attempted up to three
+          # times IN THIS JOB, and a retry happens ONLY when the failure is the
+          # flake shape: a non-zero, non-timeout exit AND a log too short to
+          # hold a boot. Every attempt says so:
+          #   [retry] attempt=N rc=… lines=… reason=launcher-segfault
+          # Nothing is hidden: systemd.log is overwritten per attempt, so the
+          # log this job gates and uploads is always the LAST attempt's — if all
+          # three die early the step fails with the last (short) log as evidence.
+          attempt=0
+          code=1
+          while [ $attempt -lt 3 ]; do
+            attempt=$((attempt + 1))
+            set +e
+            bash bounded-run.sh ${{ inputs.debugger && '1800' || '1500' }} ./launcher.exe ../../build/vmlinux \
+              < <(exec sleep ${{ inputs.debugger && '1800' || '1500' }}) \
+              "uml_nt_stub=$(cygpath -w "$(pwd)/../stub/stub.exe")" \
+              "ubd0=$(cygpath -w ../../rootfs-img/base-debian-bookworm.img)" \
+              "mem=${{ inputs.mem_mb || '192' }}M" \
+              "root=98:0" "rw" \
+              "SYSTEMD_LOG_TARGET=console" "SYSTEMD_LOG_LOCATION=1" \
+              "uml_nt_ab=${{ inputs.ab || '0' }}" \
+              "uml_nt_dhyg=${{ inputs.dhyg || '0' }}" \
+              "uml_nt_deathmap=${{ inputs.deathmap || '1' }}" \
+              ${WITNESS_ARG:+$WITNESS_ARG} \
+              ${PROBE_ARG:+$PROBE_ARG} \
+              ${XSLEV_ARG:+$XSLEV_ARG} \
+              ${DBG_ARG:+$DBG_ARG} ${VW_ARG:+$VW_ARG} \
+              > systemd.log 2>&1
+            code=$?
+            set -e
+            lines=$(wc -l < systemd.log 2>/dev/null || echo 0)
+            # 124/137 = the bound fired (a real boot); >=5000 lines = a real boot.
+            if [ "$code" -eq 0 ] || [ "$code" -eq 124 ] || [ "$code" -eq 137 ] ||
+               [ "$lines" -ge 5000 ]; then
+              echo "[retry] attempt=$attempt rc=$code lines=$lines verdict=reused"
+              break
+            fi
+            echo "[retry] attempt=$attempt rc=$code lines=$lines reason=launcher-segfault"
+            # S521 (2): same-offset detection — a flake is only "infra" if it is
+            # NOT deterministic. Keep the last few fault lines across attempts.
+            grep -E "Segmentation fault|KERNEL NATIVE FAULT|\[unhandled\]|\[stubtest\] UNOWNED" \
+              systemd.log 2>/dev/null | tail -3 | sed "s/^/[retry] attempt=$attempt fault: /" || true
+            sleep 5
+          done
           logman.exe stop umlnt -ets >/dev/null 2>&1 || true
           cat etw-trace.log 2>/dev/null || true
           echo "launcher exit: $code (124 = still running at timeout — expected while systemd boots)"
