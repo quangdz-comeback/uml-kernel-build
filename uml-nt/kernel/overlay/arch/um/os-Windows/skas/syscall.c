@@ -1057,6 +1057,12 @@ rollback_anon:
  * yet); the mark scratch must be >= len bytes. */
 unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				    unsigned long entry_off, void *mark);
+/* S536: the sweep names what it walks, and gets the physmem section's real
+ * span as its absolute bound (never a VMA class). */
+void uml_nt_scan_ctx(unsigned long long guest, unsigned long long run_start,
+		     unsigned long long run_end, int file, int pid,
+		     unsigned long long caller, unsigned long long sec_lo,
+		     unsigned long long sec_hi);
 
 /* Shared read-only / executable file-run cache (M5.6a):
  * Dynamic libraries (libc, libsystemd-shared, libcrypto, libgcrypt, ...)
@@ -1648,6 +1654,14 @@ static int uml_nt_mmap_fill(struct uml_nt_stub_conn *c,
 				unsigned long long ro;
 				unsigned long long np;
 
+				uml_nt_scan_ctx(cur, v->start, v->end,
+						(v->flags & UML_NT_VMA_FILE) != 0,
+						(int)c->pid,
+						(unsigned long long)(uintptr_t)
+						__builtin_return_address(0),
+						(unsigned long long)uml_boot.physmem_base,
+						(unsigned long long)uml_boot.physmem_base +
+						uml_boot.physmem_size);
 				np = uml_nt_patch_syscalls(
 					(char *)uml_boot.physmem_base + dst,
 					piece - cur, 0, NULL);
@@ -1700,6 +1714,14 @@ static long long uml_nt_mmap_sweep(struct uml_nt_stub_conn *c,
 			unsigned long long sg = (unsigned long long)
 				uml_nt_phys_gen(c->ph, (long long)off);
 
+			uml_nt_scan_ctx(cur, v->start, v->end,
+					(v->flags & UML_NT_VMA_FILE) != 0,
+					(int)c->pid,
+					(unsigned long long)(uintptr_t)
+					__builtin_return_address(0),
+					(unsigned long long)uml_boot.physmem_base,
+					(unsigned long long)uml_boot.physmem_base +
+					uml_boot.physmem_size);
 			total += uml_nt_patch_syscalls(
 				(char *)uml_boot.physmem_base + off,
 				piece - cur, 0, NULL);

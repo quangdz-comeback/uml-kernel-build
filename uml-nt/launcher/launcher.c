@@ -101,9 +101,19 @@ static LONG WINAPI lch_filter(EXCEPTION_POINTERS *ep)
 	EXCEPTION_RECORD *er = ep != NULL ? ep->ExceptionRecord : NULL;
 	CONTEXT *ctx = ep != NULL ? ep->ContextRecord : NULL;
 
-	fprintf(stderr, "[lch-fault] code=%08lx addr=%p rip=%p rsp=%p rbp=%p\n",
+	/* S536 (3): for an ACCESS_VIOLATION the two info words are the whole
+	 * answer — info[0]=0 read / 1 write, info[1]=the address touched — and
+	 * 535 showed the kernel's unowned copy of this record can be empty
+	 * (code=0 addr=0). The host record is never empty. */
+	fprintf(stderr, "[lch-fault] code=%08lx addr=%p info0=%llx info1=%llx "
+		"nparams=%lu rip=%p rsp=%p rbp=%p\n",
 		er != NULL ? (unsigned long)er->ExceptionCode : 0ul,
 		er != NULL ? er->ExceptionAddress : NULL,
+		er != NULL && er->NumberParameters > 0 ?
+			(unsigned long long)er->ExceptionInformation[0] : 0ull,
+		er != NULL && er->NumberParameters > 1 ?
+			(unsigned long long)er->ExceptionInformation[1] : 0ull,
+		er != NULL ? (unsigned long)er->NumberParameters : 0ul,
 		ctx != NULL ? (void *)(uintptr_t)ctx->Rip : NULL,
 		ctx != NULL ? (void *)(uintptr_t)ctx->Rsp : NULL,
 		ctx != NULL ? (void *)(uintptr_t)ctx->Rbp : NULL);

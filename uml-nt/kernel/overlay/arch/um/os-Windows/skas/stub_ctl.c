@@ -198,6 +198,12 @@ extern const char nt_guest_init_slot0[], nt_guest_init_slot1[];
  * the cap covers four runs and stays loud past that. */
 unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				    unsigned long entry_off, void *mark);
+/* S536: the sweep says what it walks (guest, run, file, pid, caller) and gets
+ * the physmem section's real span as its absolute bound. */
+void uml_nt_scan_ctx(unsigned long long guest, unsigned long long run_start,
+		     unsigned long long run_end, int file, int pid,
+		     unsigned long long caller, unsigned long long sec_lo,
+		     unsigned long long sec_hi);
 static unsigned char uml_nt_patch_mark[0x40000];
 
 /* M3.4: the kernel-side map of the launcher's exec section (the ELF

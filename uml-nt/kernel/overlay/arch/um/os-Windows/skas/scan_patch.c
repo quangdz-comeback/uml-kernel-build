@@ -339,10 +339,38 @@ unsigned long uml_nt_count_syscalls(void *buf, unsigned long len)
 	return n;
 }
 
+/* S536: THE SWEEP SAYS WHAT IT WALKS. Two guesses in a row (529's union RWX,
+ * 535's kernel-image window) came from inferring the sweep's target from a VMA
+ * class; the input is cheaper to measure than to guess: buf, len, end, the run
+ * it belongs to, whose task it is, and who called. */
+struct uml_nt_scan_ctx {
+	unsigned long long guest, run_start, run_end;
+	int file, pid;
+	unsigned long long caller;
+	unsigned long long sec_lo, sec_hi;	/* the physmem section's real span */
+};
+static struct uml_nt_scan_ctx g_scan_ctx;
+
+void uml_nt_scan_ctx(unsigned long long guest, unsigned long long run_start,
+		     unsigned long long run_end, int file, int pid,
+		     unsigned long long caller, unsigned long long sec_lo,
+		     unsigned long long sec_hi)
+{
+	g_scan_ctx.sec_lo = sec_lo;
+	g_scan_ctx.sec_hi = sec_hi;
+	/* the section span comes from the caller (this file stays freestanding) */
+	g_scan_ctx.guest = guest;
+	g_scan_ctx.run_start = run_start;
+	g_scan_ctx.run_end = run_end;
+	g_scan_ctx.file = file;
+	g_scan_ctx.pid = pid;
+	g_scan_ctx.caller = caller;
+}
+
 unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				    unsigned long entry_off, void *markp)
 {
-	u8_scan *b = buf, *end = b + len;
+	u8_scan *b = buf, *end;
 	unsigned long o, patched = 0;
 	int pass;
 
@@ -354,10 +382,53 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 	 *   1. the span [buf, buf+len) must not wrap;
 	 *   2. buf must be non-NULL and len >= 2.
 	 * A violation is named, not tolerated. */
+	{
+		/* S536 (1): one line in, naming the input — and (2) the REAL
+		 * bound: the sweep may only walk what the physmem section
+		 * actually holds. If it is handed more, LEN IS CLAMPED to the
+		 * section's end; a buffer that starts outside it is refused.
+		 * Neither decision consults a VMA class. */
+		static int in_said;
+		unsigned long long lo = (unsigned long long)buf;
+		unsigned long long hi = lo + len;
+
+		if (in_said++ < 8)
+			scan_log("[scan-in] buf=0x%llx len=0x%llx end=0x%llx "
+				 "guest=0x%llx run=[0x%llx,0x%llx) file=%d "
+				 "pid=%d caller=0x%llx\n",
+				 lo, (unsigned long long)len, hi,
+				 g_scan_ctx.guest, g_scan_ctx.run_start,
+				 g_scan_ctx.run_end, g_scan_ctx.file,
+				 g_scan_ctx.pid, g_scan_ctx.caller);
+	}
 	if (buf == 0 || len < 2) {
 		bad_scan_ptr(0, (unsigned long)buf);
 		return 0;
 	}
+	/* S536 (2): THE REAL BOUND IS THE SECTION, NOT A CLASS. The decoder must
+	 * never read past what the physmem section actually holds; if the caller
+	 * hands more, LEN IS CLAMPED to the section's end (one line, cap 8). A
+	 * buffer starting outside the section is refused outright. */
+	if (g_scan_ctx.sec_hi != 0) {
+		unsigned long long lo = (unsigned long long)buf;
+		unsigned long long hi = lo + len;
+
+		if (lo < g_scan_ctx.sec_lo || lo >= g_scan_ctx.sec_hi) {
+			bad_scan_ptr(g_scan_ctx.caller, lo);
+			return 0;
+		}
+		if (hi > g_scan_ctx.sec_hi) {
+			static int clamp_said;
+			unsigned long long nl = g_scan_ctx.sec_hi - lo;
+
+			if (clamp_said++ < 8)
+				scan_log("[scan-in] clamp len 0x%llx->0x%llx "
+					 "why=uncommitted at=0x%llx\n",
+					 (unsigned long long)len, nl, lo);
+			len = (unsigned long)nl;
+		}
+	}
+	end = b + len;
 	if ((unsigned long)buf + len < (unsigned long)buf) {
 		bad_scan_ptr(0, (unsigned long)buf);
 		return 0;
