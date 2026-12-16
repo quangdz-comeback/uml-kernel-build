@@ -1596,6 +1596,28 @@ static int uml_nt_mmap_fill(struct uml_nt_stub_conn *c,
 			       piece - cur);
 			if (!zero && f != NULL) {
 				want = off + (cur - map_start);
+				/* S524: THE EAGER FILL'S OFFSET, as a verdict. The
+				 * expected file offset for this VA is
+				 *     off + (va - map_start)
+				 * and nothing else — not 0 (522's lazy bug), not
+				 * (va - run_start). Eight pages per new mapping
+				 * say whether the read used it. */
+				{
+					static int eager_n;
+					unsigned long long expect =
+						off + (cur - map_start);
+
+					if (eager_n < 8) {
+						eager_n++;
+						os_info("[eager] va=0x%llx "
+							"read_off=0x%llx "
+							"expect=0x%llx "
+							"verdict=%s\n", cur,
+							want, expect,
+							want == expect ? "OK" :
+							"WRONG");
+					}
+				}
 				avail = (want < fsize) ? fsize - want : 0;
 				n = (piece - cur < avail) ? piece - cur
 							  : avail;

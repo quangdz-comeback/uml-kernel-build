@@ -154,6 +154,9 @@ jobs:
           # S523: the launcher's breadcrumbs + host-fault witness (rc=139 is the
           # kernel's own host process faulting) + WER covers launcher.exe.
           bash uml-nt/tests/test_launcher_fault_witness.sh
+          # S524: the eager fill reads at mapping_off + (va - map_start), and
+          # prints the offset as a verdict.
+          bash uml-nt/tests/test_eager_file_off.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -273,6 +276,7 @@ jobs:
             uml-nt/tests/test_conn_audit.sh \
             uml-nt/tests/test_lazy_file_off.sh \
             uml-nt/tests/test_launcher_fault_witness.sh \
+            uml-nt/tests/test_eager_file_off.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
