@@ -24,6 +24,7 @@ typedef unsigned char u8_scan;
 /* S533: the host test compiles this file without the kernel's logger. */
 #ifdef UML_NT_SCAN_NO_LOG
 #define scan_log(...) do { } while (0)
+extern int snprintf(char *buf, unsigned long n, const char *fmt, ...);
 #define scan_snprintf snprintf
 static int uml_nt_boot_flag(const char *k, int d)
 {
@@ -479,27 +480,6 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 			static int run_l0;
 			int L = insn_len(b + o, end);
 
-			/* S538 (3): the INPUT BYTES at the decode pointer, so a
-			 * boundary error is visible as bytes instead of inferred
-			 * from a fault. [jt] holds the index the decoder derives
-			 * from them; when it is out of range this is the evidence. */
-			{
-				static int d_said;
-
-				if (d_said++ < 32) {
-					unsigned k, nb = len - o < 16 ?
-							 (unsigned)(len - o) : 16;
-
-					scan_log("[decode] at=0x%llx off=0x%llx "
-						 "L=%d bytes16=",
-						 (unsigned long long)o,
-						 (unsigned long long)o, L);
-					for (k = 0; k < nb; k++)
-						scan_log("%02x", b[o + k]);
-					scan_log("\n");
-				}
-			}
-
 			if (L <= 0 || o + L > (unsigned long)len) {
 				/* S539 (3)(4): SILENCE IS THE BUG. A zero length
 				 * means the decoder could not bound this
@@ -534,7 +514,7 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 						     k2++, off2 += 2)
 							scan_snprintf(dl + dn + off2,
 								 3, "%02x",
-								 b[o + k2]);
+								 (unsigned)b[o + k2]);
 						if (dn > 0)
 							scan_log("%s\n", dl);
 						(void)k;

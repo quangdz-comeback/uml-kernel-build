@@ -203,6 +203,10 @@ extern unsigned long long uml_nt_resume_to_exit_us(HANDLE, unsigned long long);
  * to know whether rounds are slow by design. Declared here to keep the two
  * translation units honest without a header churn. */
 extern int uml_nt_dbg_on;
+/* S541 (1): set only when a host pointer is USED (ret/call/arg); a mere
+ * presence in the stack is a report. */
+static int g_hp_fatal;
+
 static int uml_nt_dbg_mode(void)
 {
 	return uml_nt_dbg_on == 1;
@@ -2840,7 +2844,18 @@ void userspace(struct uml_pt_regs *regs)
 							 * and offset, so "the port published it" and "the
 							 * guest built it" stop being the same guess. */
 							{
+								/* S541 (1): THE PROBE MAKES REPORTS, NOT
+								 * VERDICTS. 540's last lines showed this
+								 * very block calling os_dump_core: a host
+								 * pointer sitting in a guest stack is the
+								 * 503/507 class (LOAD-BEARING), not a
+								 * reason to die. It is fatal only when the
+								 * next step USES the value as a return
+								 * address, a call target or an argument —
+								 * and then the line says so. */
 								int hp = 0, hi2;
+
+								g_hp_fatal = 0;
 								unsigned long long hv =
 									c->d->unowned_rip;
 
@@ -2920,7 +2935,9 @@ void userspace(struct uml_pt_regs *regs)
 										}
 									}
 								}
-								os_info("[host-ptr] hits=%d %s\n", hp,
+								os_info("[host-ptr] hits=%d fatal=%d "
+									"action=report %s\n", hp,
+									g_hp_fatal,
 									hp ? "" : "— nothing published "
 									"holds the value: it was built in "
 									"the guest (a computed/loaded "
@@ -2974,7 +2991,15 @@ void userspace(struct uml_pt_regs *regs)
 							}
 						}
 					}
-					os_dump_core();
+					/* S541 (1): the round continues when the only
+					 * finding was a REPORTED host pointer. The task's
+					 * own death is handled by its own path. */
+					if (g_hp_fatal)
+						os_dump_core();
+					else
+						os_info("[host-ptr] action=report "
+							"fatal=0 — the round continues "
+							"(the task's death is its own)\n");
 				}
 				wait_tmo++;
 				/* Shelley 195: under the debugger every round is

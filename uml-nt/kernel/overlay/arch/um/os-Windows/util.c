@@ -216,6 +216,20 @@ static struct {
 static char g_lp_cur[160];
 static unsigned int g_lp_len;
 
+/* S541: raw write that does NOT feed the ring (the dump would otherwise
+ * re-ingest its own lines and grow "[lastprintk] [lastprintk] …"). */
+static void uml_nt_raw_write(const char *s, unsigned int n)
+{
+	if (nt != NULL && uml_boot.stdio_out != 0) {
+		/* NtWriteFile writes without going through the ring. */
+		nt->NtWriteFile((HANDLE)(uintptr_t)uml_boot.stdio_out, NULL,
+				NULL, NULL, NULL, (PVOID)s, n, NULL, NULL);
+	} else {
+		nt->NtWriteFile((HANDLE)(uintptr_t)uml_boot.stdio_out, NULL,
+				NULL, NULL, NULL, (PVOID)s, n, NULL, NULL);
+	}
+}
+
 static void uml_nt_lastprintk_feed(const char *s, unsigned int n)
 {
 	unsigned int i;
@@ -249,7 +263,7 @@ void uml_nt_lastprintk_dump(void)
 				 g_lp.line[idx]);
 
 		if (m > 0)
-			nt_console_write(b, (unsigned int)m);
+			uml_nt_raw_write(b, (unsigned int)m);	/* S541: raw, no re-feed */
 	}
 	(void)i;
 }

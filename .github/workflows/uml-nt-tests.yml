@@ -194,6 +194,8 @@ jobs:
           # S540: PANIC vs EXCEPTION (exc=), the last 8 lines, decode one line
           # and give-up.
           bash uml-nt/tests/test_panic_vs_exc.sh
+          # S541: host-ptr presence is a report, only its use is fatal.
+          bash uml-nt/tests/test_host_ptr_report_only.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -327,6 +329,7 @@ jobs:
             uml-nt/tests/test_decode_bytes_and_jt.sh \
             uml-nt/tests/test_exc_first.sh \
             uml-nt/tests/test_panic_vs_exc.sh \
+            uml-nt/tests/test_host_ptr_report_only.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
