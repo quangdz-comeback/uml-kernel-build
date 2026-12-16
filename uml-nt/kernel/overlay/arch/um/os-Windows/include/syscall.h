@@ -327,7 +327,8 @@ struct uml_nt_stub_conn {
 	/* S53: the last 200 syscalls of a login conn, dumped in order. A ring,
 	 * because the interesting window is always the most recent one and the
 	 * log must not be flooded to find it. */
-	struct { unsigned long long nr, a0, a1, a2, ret, rip; int pid; } sc_ring[200];
+	struct { unsigned long long nr, a0, a1, a2, ret, rip; int pid;
+		 int in_panic; } sc_ring[200];
 	unsigned sc_ri;		/* next slot */
 	unsigned sc_total;	/* syscalls seen */
 	unsigned sc_dumps;

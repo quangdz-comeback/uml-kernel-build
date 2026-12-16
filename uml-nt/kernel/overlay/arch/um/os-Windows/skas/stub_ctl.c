@@ -70,6 +70,16 @@ static struct uml_nt_stub_conn *g_img_conn;	/* S548: the conn that maps the imag
 
 /* S550: the syscall ring records this conn too, so init's last syscalls exist
  * at death (it was login-only, which is why [sc-tail] kept printing n=0). */
+/* S554: set when the death dump begins, so the syscall ring can mark the
+ * entries it records from within the panic (they are junk: rip is the os_info
+ * call site, ret is garbage). */
+static int g_death_p;
+
+int uml_nt_death_p(void)
+{
+	return g_death_p;
+}
+
 int uml_nt_img_conn_is(void *conn)
 {
 	return conn != NULL && conn == (void *)g_img_conn;
@@ -14935,6 +14945,38 @@ void uml_nt_death_map_dump(void)
 		}
 		os_info("[sc-tail] pid=%lu n=%u ring=%u\n",
 			(unsigned long)c->pid, n, (unsigned)c->sc_ri);
+		/* S554 (1): WHAT DID ld.so ASK FOR? openat/newfstatat/access carry a
+		 * pathname in a1; print it even when the answer was ENOENT. */
+		for (i = 0; i < n; i++) {
+			unsigned slot = (unsigned)((c->sc_ri - n + i) % 200u);
+			unsigned long long nr = c->sc_ring[slot].nr;
+			unsigned long long pv = c->sc_ring[slot].a1;
+			char pb[128];
+			unsigned k2;
+			int pn;
+
+			if (c->sc_ring[slot].in_panic)
+				continue;
+			if (nr != 257 && nr != 262 && nr != 21 &&
+			    nr != 2 && nr != 4 && nr != 80)
+				continue;
+			if (pv < 0x60000000ull || pv >= 0x70000000ull)
+				continue;
+			pn = snprintf(pb, sizeof(pb), "[sc-path] %u nr=%llu ret=%lld path=\"",
+				      i, nr, (long long)c->sc_ring[slot].ret);
+			for (k2 = 0; k2 < 120; k2++) {
+				unsigned char ch =
+					((const unsigned char *)(uintptr_t)pv)[k2];
+
+				if (ch == 0 || pn >= (int)sizeof(pb) - 2)
+					break;
+				pb[pn++] = (ch >= 0x20 && ch < 0x7f) ? (char)ch : '?';
+			}
+			if (pn < (int)sizeof(pb) - 1)
+				pb[pn++] = '"';
+			pb[pn] = 0;
+			os_info("%s\n", pb);
+		}
 		if (g_img_conn == NULL || g_img_conn == c) {
 			/* S550: no guessed conn — say which one holds the most. */
 			os_info("[sc-tail] busiest pid=%lu n=%u ring=%u\n",
@@ -14999,6 +15041,7 @@ void uml_nt_death_map_dump(void)
 				c->sc_ring[slot].rip);
 		}
 	}
+	g_death_p = 1;
 	uml_nt_exc_first_print();	/* S539 (2): the FIRST fault, not the last */
 	uml_nt_xcwr_at_death(rip);
 	uml_nt_view_prot_at_death((void *)c, rip);

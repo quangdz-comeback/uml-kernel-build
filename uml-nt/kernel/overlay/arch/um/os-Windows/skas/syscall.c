@@ -1054,6 +1054,7 @@ rollback_anon:
  * slice). */
 
 int uml_nt_img_conn_is(void *conn);	/* S550 */
+int uml_nt_death_p(void);		/* S554 */
 
 /* scan_patch.c (binfmt.c re-declares the same way — no shared header
  * yet); the mark scratch must be >= len bytes. */
@@ -6713,6 +6714,7 @@ out:
 		c->sc_ring[slot].nr = nr;		/* S553: restored — 552
 							 * clobbered this line */
 		c->sc_ring[slot].pid = (int)c->pid;	/* S552: whose syscall */
+		c->sc_ring[slot].in_panic = uml_nt_death_p();	/* S554: junk filter */
 		c->sc_ring[slot].a0 = a[0];
 		c->sc_ring[slot].a1 = a[1];
 		c->sc_ring[slot].a2 = a[2];
