@@ -23,7 +23,7 @@ grep -q 'uml_nt_img_conn_is(c)' "$Y" || { echo "FAIL: the image conn does not re
 grep -q 'int uml_nt_img_conn_is(void \*conn)' "$C" || { echo "FAIL: no accessor"; exit 1; }
 grep -q '\[sc-tail\] busiest pid=%lu' "$C" || { echo "FAIL: no busiest line"; exit 1; }
 
-grep -q '\[sweep\] found=%lu patched=%lu giveup=%lu skipped=%lu' "$S" \
+grep -q '\[sweep\] found=%lu patched=%lu giveup=%lu skipped=0x%lx' "$S" \
 	|| { echo "FAIL: no [sweep] counts"; exit 1; }
 grep -q 'found++;' "$S" || { echo "FAIL: found is not counted"; exit 1; }
 grep -q 'giveup_n++;' "$S" || { echo "FAIL: give-ups are not counted"; exit 1; }

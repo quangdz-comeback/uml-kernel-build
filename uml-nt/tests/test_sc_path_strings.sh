@@ -24,7 +24,9 @@ grep -q '\[sc-path\] %u nr=%llu ret=%lld path=' "$C" || { echo "FAIL: no [sc-pat
 grep -q 'nr != 257 && nr != 262 && nr != 21' "$C" || { echo "FAIL: wrong syscall set"; exit 1; }
 grep -q 'if (c->sc_ring\[slot\].in_panic)' "$C" || { echo "FAIL: junk is not filtered"; exit 1; }
 # the path is read only inside the guest window
-grep -q 'pv < 0x60000000ull || pv >= 0x70000000ull' "$C" \
+# 555 replaced the VA check with the fmap/physmem translation
+grep -q 'uml_nt_fmap_off_of(' "$C" || { echo "FAIL: no fmap translate"; exit 1; }
+grep -q 'poff >= (unsigned long long)' "$C" \
 	|| { echo "FAIL: the path read is not bounded"; exit 1; }
 
 echo "sc_path_strings: ld.so's questions are on the log, and panic junk is marked"

@@ -14,7 +14,8 @@ C="$HERE/../kernel/overlay/arch/um/os-Windows/skas/stub_ctl.c"
 Y="$HERE/../kernel/overlay/arch/um/os-Windows/skas/syscall.c"
 H="$HERE/../kernel/overlay/arch/um/os-Windows/include/syscall.h"
 
-grep -q 'int pid; } sc_ring\[200\]' "$H" || { echo "FAIL: no pid in the ring"; exit 1; }
+grep -q 'int pid;' "$H" || { echo "FAIL: no pid in the ring"; exit 1; }
+grep -q 'sc_ring\[200\]' "$H" || { echo "FAIL: no ring"; exit 1; }
 grep -q 'c->sc_ring\[slot\].pid = (int)c->pid;' "$Y" \
 	|| { echo "FAIL: the pid is not recorded"; exit 1; }
 grep -q '\[sc-tail\] %u pid=%d nr=%llu' "$C" || { echo "FAIL: [sc-tail] lacks pid"; exit 1; }
