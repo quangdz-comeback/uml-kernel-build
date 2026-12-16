@@ -209,6 +209,8 @@ jobs:
           bash uml-nt/tests/test_view_prot_named.sh
           # S547: a run's prot is the union of its segments — text never R-only.
           bash uml-nt/tests/test_prot_run_union.sh
+          # S548: the image conn's ring, and 535's window removed.
+          bash uml-nt/tests/test_sc_tail_image_conn.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -349,6 +351,7 @@ jobs:
             uml-nt/tests/test_init_exit_and_sctail.sh \
             uml-nt/tests/test_view_prot_named.sh \
             uml-nt/tests/test_prot_run_union.sh \
+            uml-nt/tests/test_sc_tail_image_conn.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

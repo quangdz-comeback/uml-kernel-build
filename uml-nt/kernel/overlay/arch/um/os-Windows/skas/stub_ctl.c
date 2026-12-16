@@ -66,6 +66,7 @@
 /* S464: checked reader (defined in syscall.c). */
 /* S546: pid 1's conn, so its syscall ring can be read at death. */
 static struct uml_nt_stub_conn *g_init_conn;
+static struct uml_nt_stub_conn *g_img_conn;	/* S548: maps run 0x19c0000 */
 
 static unsigned g_arm_gate_n;	/* S479: refusals spoken */
 
@@ -2439,7 +2440,11 @@ static unsigned uml_nt_view_prot(struct uml_nt_stub_conn *c,
 	 * already earlier; what must never happen is lowering a run that the
 	 * sweep still has to write. Kernel image => caller's prot, no exception.
 	 */
-	if (v->start >= 0x60000000ull && v->start < 0x61000000ull) {
+	/* S548 (2): 535's window swallowed the guest's own libraries (0x60a00000…).
+	 * Only the kernel image's OWN run is skipped: anon memory whose run is
+	 * 0x1700000 (== the image's physmem run). */
+	if (!(v->flags & UML_NT_VMA_FILE) &&
+	    (v->run_off == 0x1700000ull || v->start == 0x60020000ull)) {
 		static int skip_said;
 
 		if (skip_said++ < 8)
@@ -2557,6 +2562,11 @@ static void issue_plan_op(struct uml_nt_stub_conn *c,
 		d->map_len = op->len;
 		break;
 	case UML_NT_FOP_MAP:
+		/* S548 (1): the conn that maps the guest image's run is the one whose
+		 * syscall ring explains an early init exit. Named by the run, not by
+		 * a pid that guest pid 1 never has. */
+		if (op->off == 0x19c0000ull && g_img_conn == NULL)
+			g_img_conn = c;
 		/* M5.6a root-cause fix — THE APPLY-TIME GUARD of the
 		 * table<->view swap window (dl18 37512134759 named the
 		 * formation class: a store landing in a backing the
@@ -14853,6 +14863,29 @@ void uml_nt_death_map_dump(void)
 		}
 		os_info("[sc-tail] pid=%lu n=%u ring=%u\n",
 			(unsigned long)c->pid, n, (unsigned)c->sc_ri);
+		if (g_img_conn != NULL && g_img_conn != c) {
+			unsigned m = g_img_conn->sc_total < 16 ?
+				     (unsigned)g_img_conn->sc_total : 16u;
+			unsigned j;
+
+			os_info("[sc-tail] image-conn pid=%lu n=%u ring=%u\n",
+				(unsigned long)g_img_conn->pid, m,
+				(unsigned)g_img_conn->sc_ri);
+			for (j = 0; j < m; j++) {
+				unsigned sl = (unsigned)
+					((g_img_conn->sc_ri - m + j) % 200u);
+
+				os_info("[sc-tail] %u nr=%llu a0=0x%llx "
+					"a1=0x%llx a2=0x%llx ret=%lld "
+					"rip=0x%llx\n", j,
+					g_img_conn->sc_ring[sl].nr,
+					g_img_conn->sc_ring[sl].a0,
+					g_img_conn->sc_ring[sl].a1,
+					g_img_conn->sc_ring[sl].a2,
+					(long long)g_img_conn->sc_ring[sl].ret,
+					g_img_conn->sc_ring[sl].rip);
+			}
+		}
 		if (g_init_conn != NULL && g_init_conn != c) {
 			unsigned m = g_init_conn->sc_total < 16 ?
 				     (unsigned)g_init_conn->sc_total : 16u;
