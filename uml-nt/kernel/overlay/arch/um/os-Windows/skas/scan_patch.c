@@ -525,8 +525,6 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				 * walking on only manufactures false hits (and the
 				 * jmpq-class faults). Stop this run, loudly. */
 				{
-					static int run_l0;
-
 					if (++run_l0 >= 8) {
 						scan_log("[decode] give-up "
 							 "run at=0x%llx n=%d\n",
