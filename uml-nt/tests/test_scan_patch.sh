@@ -10,5 +10,6 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 CC="${CC:-clang}"
 
-"$CC" -O1 -Wall -D_GNU_SOURCE -o "$TMP/test" "$HERE/test_scan_patch.c" "$SRC"
+"$CC" -O1 -Wall -D_GNU_SOURCE -DUML_NT_SCAN_NO_LOG -o "$TMP/test" \
+	"$HERE/test_scan_patch.c" "$SRC"
 "$TMP/test"
