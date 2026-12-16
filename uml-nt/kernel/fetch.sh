@@ -19,7 +19,9 @@
 #         cross-checked against the official sha256sums.asc of that directory.
 set -euo pipefail
 
-readonly LINUX_VERSION="6.18.62"
+# S556: the base may be overridden for the rotation check (tools/rotation-check.sh);
+# the default pin is what M5.5b is declared stable on.
+readonly LINUX_VERSION="${UML_NT_LINUX_VERSION:-6.18.62}"
 readonly TARBALL="linux-${LINUX_VERSION}.tar.xz"
 # sha256 from kernel.org pub/linux/kernel/v6.x/sha256sums.asc (official sums).
 readonly PIN_SHA256_DEFAULT="490a7aedf1b355c565d3a6c05333ccccb5da82064eca46b590448a7099d7d651"

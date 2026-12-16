@@ -462,3 +462,27 @@ lần, không có LOGIN-OK).
   race-safe với producer (push đồng thời sống sót — indice >= head).
 - CẤM: sửa workflow feed để đợi prompt (goalpost move) hoặc nới
   timeout; ring drop tại flush là upstream parity (n_tty flush_buffer).
+
+## D30 (2026-12-16, base rotation policy + tolerant series; S556 steer)
+M5.5b chỉ được tuyên bố **stable trên PIN** — `kernel/fetch.sh` LINUX_VERSION +
+`PIN_SHA256_DEFAULT`, và overlay+patch series phải apply **23/23 clean**. Base
+chỉ được ROTATE bằng chứng, không bằng ý định.
+
+- **Pre-check (một lệnh, không cần network):**
+  `V=<ver> uml-nt/tools/rotation-check.sh` — fetch đúng V, copy overlay, dry-run
+  từng patch, in `patch NN/TT clean|FAILED file=… hunk=…`, tổng
+  `summary clean= already= failed=`, exit≠0 khi có FAILED. TREE có sẵn:
+  `TREE=… bash uml-nt/tools/rotation-check.sh --no-fetch`.
+- **Nguyên tắc vàng:** patch fail trên base mới thì **KHÔNG sửa overlay** — sửa
+  **PATCH SERIES cho tolerant**, theo đúng thang mà `tools/arm-port/apply.py` đã
+  dùng cho ARM: **per-file ladder `-C3 → -C1 → -C0 → merge3`** với một cây
+  `reference/` pristine để merge3 có mẫu. Lý do: overlay là code của ta (nó phải
+  độc lập base), còn series là *giao kèo* với upstream — giao kèo được phép
+  "rộng tay" khi upstream đổi ngữ cảnh, miễn là ngữ nghĩa giữ nguyên và mỗi bước
+  ladder đều được **in ra** (`[rotation] ladder -C3 hit file=…`).
+- **Chuyển base (M5.7) phải có chứng:** chạy **đủ gate M5.5b ×2 trên cả hai
+  version** (pin cũ + pin mới), rồi mới promote `LINUX_VERSION`/`PIN_SHA256_DEFAULT`,
+  rồi mới viết LXC trên base mới. Không promote bằng "build được".
+- **CẤM:** sửa overlay để patch khỏi fail; promote base khi series chưa 23/23;
+  hardcode version trong docs — số version phải LẤY TỪ NGUỒN (kernel.org stable
+  hiện tại, LTS-next series, stable mới nhất) và ghi kèm ngày đọc.
