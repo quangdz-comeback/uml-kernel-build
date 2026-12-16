@@ -95,13 +95,18 @@ for fn, kind in (("fs_trampoline_sys", '"1"'), ("fs_trampoline_fault", '"2"')):
     if not m:
         continue
     body = m.group(0)
+    i_save = body.find("HOP_LIVE_FLAGS_SAVE()")
     i_commit = body.find("HOP_LIVE_STAMP_COMMIT(%s)" % kind)
+    i_restore = body.find("HOP_LIVE_FLAGS_RESTORE()")
     i_rdtsc = body.find("rdtsc")
     i_jmp = body.find("jmp\t*fs_tramp_target(%rip)")
-    if i_commit < 0 or i_rdtsc < 0 or i_jmp < 0:
-        fail("%s: missing commit/rdtsc/jmp" % fn)
-    elif not (i_rdtsc < i_commit < i_jmp):
-        fail("%s: the commit is not between the timestamp block and the jmp" % fn)
+    if min(i_save, i_commit, i_restore, i_rdtsc, i_jmp) < 0:
+        fail("%s: missing flag save/commit/restore/rdtsc/jmp" % fn)
+    elif not (i_save < i_rdtsc < i_commit < i_restore < i_jmp):
+        fail("%s: flags are not saved first and restored last" % fn)
+    for reg in ("rax", "rdx"):
+        if '"pushq\\t%%%s' % reg in body:
+            fail("%s: timestamp scratch still writes the guest red zone" % fn)
 
 m = re.search(r"static void fs_trampoline_fault_tf\(void\).*?\n\}\n", stub, re.S)
 if m and "HOP_LIVE_STAMP" in m.group(0):
@@ -121,10 +126,15 @@ if "d->veh_entries" not in stub:
 if re.search(r"\n\td->veh_entries\+\+;\n\t(hop_live_|hop_)", stub):
     fail("a witness step runs in the raw handler before the stack switch")
 
-seq = asm_h
+# The stamp macros stay MOV-only; the separate flag macros deliberately
+# use the private slot and popfq to undo the surrounding instrumentation.
+seq = asm_h.split("#define HOP_LIVE_FLAGS_SAVE()", 1)[0]
 for banned in ("push", "pop", "call", "rdtsc", "test", "inc", "lock", "stc"):
     if re.search(r'"\s*%s' % banned, seq):
-        fail("hop_live_asm.h contains a %s in the added sequence" % banned)
+        fail("hop_live_asm.h contains a %s in the stamp sequence" % banned)
+for macro in ("#define HOP_LIVE_FLAGS_SAVE()", "#define HOP_LIVE_FLAGS_RESTORE()"):
+    if macro not in asm_h:
+        fail("missing production flag sequence: %s" % macro)
 if "(COMMIT)" not in seq:
     fail("the sequence never stores the commit id")
 else:

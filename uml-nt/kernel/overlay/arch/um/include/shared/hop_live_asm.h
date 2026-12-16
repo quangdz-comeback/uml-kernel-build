@@ -6,7 +6,7 @@
  * x86-64 control harness (tests/test_hop_live_asm.c), so the harness executes
  * the real sequence rather than a lookalike.
  *
- * Rules this sequence keeps:
+ * Rules the stamp sequences keep:
  *   - MOV only. No push/pop, no call, no test/branch, no RDTSC, no RSP change:
  *     the guest's flags and stack are untouched, and no compiler prologue can
  *     appear because the whole trampoline is naked asm.
@@ -15,9 +15,11 @@
  *     never saved on the guest stack or in the red zone.
  *   - The commit id is written LAST, after every observation, so a reader can
  *     never see a half-written sample with a valid commit.
- *   - The caller must place HOP_LIVE_STAMP_COMMIT after the existing
- *     RDTSC save/restore block and immediately before the existing
- *     `movq fs_save_r11(%rip), %r11 ; jmp *fs_tramp_target(%rip)`.
+ *   - The surrounding timestamp/stage instrumentation does modify flags.
+ *     HOP_LIVE_FLAGS_SAVE belongs at entry, before any of it, and
+ *     HOP_LIVE_FLAGS_RESTORE belongs after HOP_LIVE_STAMP_COMMIT and before
+ *     the final r11 reload and indirect jump. Their only stack is the private
+ *     two-qword slot, never the guest stack or its red zone.
  *
  * `fs_live_ptr` is a plain pointer global that is non-NULL from the moment the
  * shared page exists (before that it points at a private dummy record), so the
@@ -47,6 +49,25 @@
 	"movq	" HOP_OFF_STR(ARM) "(%r11), %rax\n\t"			\
 	"movq	%rax, " HOP_OFF_STR(COMMIT) "(%r11)\n\t"		\
 	"movq	" HOP_OFF_STR(RAX_OBS) "(%r11), %rax\n\t"
+
+/* The plain hops restore a guest CONTEXT before entering here. Save its
+ * arithmetic flags before the stage/timestamp instrumentation can replace
+ * them; the TF hop has its own popfq path and does not use these macros. */
+#define HOP_LIVE_FLAGS_SAVE()						\
+	"movq	fs_tramp_snap_id(%rip), %r11\n\t"				\
+	"movq	%r11, fs_tramp_ent_id(%rip)\n\t"				\
+	"movq	%rsp, fs_tramp_ent_rsp(%rip)\n\t"				\
+	"leaq	fs_tramp_tfslot+8(%rip), %rsp\n\t"				\
+	"pushfq\n\t"							\
+	"popq	%r11\n\t"						\
+	"movq	%r11, fs_tramp_ent_fl(%rip)\n\t"				\
+	"movq	fs_tramp_ent_rsp(%rip), %rsp\n\t"
+
+#define HOP_LIVE_FLAGS_RESTORE()					\
+	"leaq	fs_tramp_tfslot+8(%rip), %rsp\n\t"				\
+	"pushq	fs_tramp_ent_fl(%rip)\n\t"				\
+	"popfq\n\t"							\
+	"movq	fs_tramp_ent_rsp(%rip), %rsp\n\t"
 
 /* Offset as a literal, so the asm never depends on the compiler's syntax for
  * a struct member. The two indirections are what let the macro expand to its

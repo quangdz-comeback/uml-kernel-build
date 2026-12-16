@@ -34,9 +34,13 @@ struct uml_nt_hop_live rec;
 struct uml_nt_hop_live *volatile fs_live_ptr = &rec;
 volatile unsigned long long fs_tramp_target;
 volatile unsigned long long fs_save_r11;
+volatile unsigned long long fs_tramp_snap_id;
+volatile unsigned long long fs_tramp_ent_id;
+volatile unsigned long long fs_tramp_ent_rsp, fs_tramp_ent_fl;
+volatile unsigned long long fs_tramp_tfslot[2];
 
 /* what the landing pad observed */
-static volatile unsigned long long seen_rax, seen_r11, seen_flags;
+static volatile unsigned long long seen_rax, seen_r11, seen_flags, seen_setne;
 static volatile unsigned long long seen_rbx, seen_r12, seen_r13, seen_r14, seen_r15;
 static volatile unsigned long long seen_rcx, seen_rdx, seen_rsi, seen_rdi, seen_rbp;
 static volatile unsigned long long seen_r8, seen_r9, seen_r10;
@@ -95,7 +99,7 @@ __attribute__((naked)) void hop_run(void)
 		"movq	%rsp, rsp_before(%rip)\n\t"
 		"movq	hop_in_rax(%rip), %rax\n\t"
 		"movq	hop_in_r11(%rip), %r11\n\t"
-		"pushq	$0x246\n\t"
+		"pushq	hop_in_flags(%rip)\n\t"
 		"popfq\n\t"
 		/* the flags push/pop above wrote -8(%rsp): (re)write the canaries
 		 * AFTER it so what remains is the canary, not the pushed value */
@@ -139,7 +143,22 @@ __attribute__((naked)) void hop_run(void)
 		"movq\t%rax, -128(%rsp)\n\t"
 		"movq	hop_in_rax(%rip), %rax\n\t"	/* delivered value again */
 		HOP_LIVE_STAMP_ENTER()
+		HOP_LIVE_FLAGS_SAVE()
+		/* The plain production hop tests its stage/timestamp pointers and
+		 * runs RDTSC after the guest flags were restored. Keep the same
+		 * flag-clobbering shape here; the landing pad must not observe it. */
+		"movq	$1, %r11\n\t"
+		"testq	%r11, %r11\n\t"
+		"movq	%rax, fs_tramp_tfslot(%rip)\n\t"
+		"movq	%rdx, fs_tramp_tfslot+8(%rip)\n\t"
+		"rdtsc\n\t"
+		"shlq	$32, %rdx\n\t"
+		"orq	%rdx, %rax\n\t"
+		"movq	%rax, fs_ts_sink(%rip)\n\t"
+		"movq	fs_tramp_tfslot+8(%rip), %rdx\n\t"
+		"movq	fs_tramp_tfslot(%rip), %rax\n\t"
 		HOP_LIVE_STAMP_COMMIT("1")
+		HOP_LIVE_FLAGS_RESTORE()
 		"movq	fs_save_r11(%rip), %r11\n\t"
 		"jmp	*fs_tramp_target(%rip)\n\t"
 	);
@@ -247,6 +266,9 @@ __attribute__((naked)) void hop_landing(void)
 		"pushfq\n\t"
 		"popq	%rax\n\t"
 		"movq	%rax, seen_flags(%rip)\n\t"
+		"setne	%al\n\t"
+		"movzbl	%al, %eax\n\t"
+		"movq	%rax, seen_setne(%rip)\n\t"
 		"addq	$0x100, %rsp\n\t"
 		"popq	%r15\n\t"
 		"popq	%r14\n\t"
@@ -263,19 +285,27 @@ __attribute__((naked)) void hop_landing(void)
  * emits and accounts for the CALL itself (stack alignment, red zone). A CALL
  * hidden in ordinary inline asm would not be visible to that accounting.
  */
-static volatile unsigned long long hop_in_rax, hop_in_r11;
+static volatile unsigned long long hop_in_rax, hop_in_r11, hop_in_flags;
+volatile unsigned long long fs_ts_sink;
 
 extern void hop_run(void);
 extern void hop_run_body_sets_rax(void);
 extern void hop_run_fault(void);
 
-static void hop_once(unsigned long long delivered_rax, unsigned long long r11)
+static void hop_once_flags(unsigned long long delivered_rax,
+			   unsigned long long r11, unsigned long long flags)
 {
 	fs_save_r11 = r11;
 	fs_tramp_target = (unsigned long long)(uintptr_t)&hop_landing;
 	hop_in_rax = delivered_rax;
 	hop_in_r11 = r11;
+	hop_in_flags = flags;
 	hop_run();			/* typed C call to a naked wrapper */
+}
+
+static void hop_once(unsigned long long delivered_rax, unsigned long long r11)
+{
+	hop_once_flags(delivered_rax, r11, KNOWN_FLAGS);
 }
 
 static void arm_sys(unsigned long long id, unsigned long long target,
@@ -356,6 +386,15 @@ static void test_flags_unchanged(void)
 	CHECK((seen_flags & 0x1ull) == 0);	/* CF clear */
 	CHECK((seen_flags & 0x400ull) == 0);	/* DF clear */
 	CHECK((seen_flags & 0x100ull) == 0);	/* TF clear */
+	CHECK(seen_setne == 0);		/* cmp equal survives the plain hop */
+}
+
+static void test_zero_flag_clear_is_unchanged(void)
+{
+	arm_sys(105, (unsigned long long)(uintptr_t)&hop_landing, 0ull, 15, 14, 3);
+	hop_once_flags(0ull, 0x4ull, KNOWN_FLAGS & ~0x40ull);
+	CHECK((seen_flags & 0x8D5ull) == ((KNOWN_FLAGS & ~0x40ull) & 0x8D5ull));
+	CHECK(seen_setne == 1);		/* cmp unequal also survives */
 }
 
 static void test_red_zone_untouched(void)
@@ -414,6 +453,7 @@ int main(void)
 	test_delivered_rax_not_entry_rax();
 	test_fault_kind_is_executed();
 	test_flags_unchanged();
+	test_zero_flag_clear_is_unchanged();
 	test_red_zone_untouched();
 	test_callee_saved_untouched();
 	test_back_to_back();
