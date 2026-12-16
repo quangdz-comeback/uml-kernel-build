@@ -237,6 +237,9 @@ jobs:
           python3 uml-nt/tests/test_series_ladder.py
           # S560: the three 7.x ports, their gates, and the verifier.
           python3 uml-nt/tests/test_series_ports.py
+          # S561: the [fault-addr] budget (behavioural) and no unbounded stub diag.
+          bash uml-nt/tests/test_fa_budget.sh
+          bash uml-nt/tests/test_stub_diag_bounded.sh
           bash uml-nt/tests/test_apply_sh_strict_unchanged.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4

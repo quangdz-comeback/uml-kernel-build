@@ -186,6 +186,13 @@ static const struct uml_nt_diag_ops stub_diag_ops = {
 	stub_diag_format, stub_diag_sink
 };
 
+#include "fa_budget.h"
+
+/* S561: the [fault-addr] budget (see stub/fa_budget.h). Per THREAD, because
+ * the tid is in the line and a fault loop runs on one thread. Declared here
+ * because exit_begin() reports its totals. */
+static __thread struct fa_budget fa_b;
+
 #define STUB_DIAG(buf, fmt, ...)					\
 	do {								\
 		(void)uml_nt_diag_record((buf), sizeof(buf), &stub_diag_ops, \
@@ -205,6 +212,13 @@ static void teb_swap_back(void)
 
 static void exit_begin(const char *why, unsigned code)
 {
+	/* S561: the [fault-addr] totals, on the way out. A run killed externally
+	 * never reaches here — that is why the exhaustion and distinct lines each
+	 * carry the suppressed count as well. */
+	if (fa_budget_engaged(&fa_b))
+		fprintf(stderr, "[fault-addr] total printed=%u distinct=%u "
+			"suppressed=%llu tid %lu\n", fa_b.printed, fa_b.distinct,
+			fa_b.suppressed, (unsigned long)GetCurrentThreadId());
 	fprintf(stderr, "[exit-begin] pid %lu tid %lu why=%s code=%u "
 		"alive[watchdog=%ld census=%ld jobwatch=%ld vehwin=%ld]\n",
 		(unsigned long)GetCurrentProcessId(),
@@ -2692,18 +2706,42 @@ static void fault_forensics(EXCEPTION_POINTERS *ep)
 	memset(&mbi, 0, sizeof(mbi));
 	lo = d ? d->ram_base : 0;
 	hi = lo + (d ? d->ram_size : 0);
-	{ char rb[UML_NT_DIAG_CAP];
+	/* Shelley 561: DECIDE BEFORE FORMATTING. A loop that faults forever used
+	 * to print every time (15,251,433 identical lines in referee
+	 * 49851961778); the first 64 still name the loop, then one line says the
+	 * budget is spent, and a new address after that is not hidden. */
+	{
+		enum fa_verdict v = fa_budget_decide(&fa_b, fa);
+		char rb[UML_NT_DIAG_CAP];
 
-	  STUB_DIAG(rb, "[fault-addr] pid %lu tid %lu fa=0x%llx op=%llu "
-		"page_state=0x%lx prot=0x%lx type=0x%lx base=0x%llx "
-		"in_guest_span=%s run_base=0x%llx\n",
-		(unsigned long)GetCurrentProcessId(),
-		(unsigned long)GetCurrentThreadId(), fa,
-		(unsigned long long)er->ExceptionInformation[0],
-		(unsigned long)mbi.State, (unsigned long)mbi.Protect,
-		(unsigned long)mbi.Type,
-		(unsigned long long)(uintptr_t)mbi.BaseAddress,
-		(fa >= lo && fa < hi) ? "yes" : "no", fa & ~0xffffull);
+		if (v == FA_PRINT) {
+			STUB_DIAG(rb, "[fault-addr] pid %lu tid %lu fa=0x%llx op=%llu "
+				"page_state=0x%lx prot=0x%lx type=0x%lx base=0x%llx "
+				"in_guest_span=%s run_base=0x%llx\n",
+				(unsigned long)GetCurrentProcessId(),
+				(unsigned long)GetCurrentThreadId(), fa,
+				(unsigned long long)er->ExceptionInformation[0],
+				(unsigned long)mbi.State, (unsigned long)mbi.Protect,
+				(unsigned long)mbi.Type,
+				(unsigned long long)(uintptr_t)mbi.BaseAddress,
+				(fa >= lo && fa < hi) ? "yes" : "no",
+				fa & ~0xffffull);
+		} else if (v == FA_EXHAUSTED) {
+			STUB_DIAG(rb, "[fault-addr] budget exhausted pid %lu tid %lu "
+				"printed=%u fa=0x%llx suppressed=%llu — the next "
+				"lines stop here (a loop, not a report)\n",
+				(unsigned long)GetCurrentProcessId(),
+				(unsigned long)GetCurrentThreadId(), fa_b.printed,
+				fa, fa_b.suppressed);
+		} else if (v == FA_DISTINCT) {
+			/* a different address after the budget: one line, carrying
+			 * the running total so progress survives an external kill */
+			STUB_DIAG(rb, "[fault-addr] distinct fa=0x%llx pid %lu tid %lu "
+				"printed=%u distinct=%u suppressed=%llu\n",
+				fa, (unsigned long)GetCurrentProcessId(),
+				(unsigned long)GetCurrentThreadId(), fa_b.printed,
+				fa_b.distinct, fa_b.suppressed);
+		}
 	}
 }
 
@@ -3150,6 +3188,11 @@ static LONG CALLBACK unhandled_writer(EXCEPTION_POINTERS *ep)
  * entry and the one this frame really has — because a single number called
  * "rsp" is what made the old line ambiguous.
  */
+/* S561: [veh-enter] prints on entry 0 and every 64th; over a 16M-fault loop that
+ * is still 254k lines. The absolute ceiling keeps the ratio for healthy runs and
+ * stops the flood for a loop. */
+#define VEH_ENTER_MAX_LINES 4096u
+
 static void veh_diag(EXCEPTION_POINTERS *ep)
 {
 	unsigned long long buf = veh_stk.buf;
@@ -3168,8 +3211,10 @@ static void veh_diag(EXCEPTION_POINTERS *ep)
 
 	/* first entry as well as every 64th: a counter that only speaks
 	 * after 64 entries says nothing in a run that dies before them
-	 * (rule #11). */
-	if ((entries++ == 0 || (entries & 63u) == 0) && sb > sl) {
+	 * (rule #11). S561: and an ABSOLUTE ceiling, because "every 64th" is
+	 * still unbounded — 16.2M faults would print 254k of these. */
+	if ((entries++ == 0 || (entries & 63u) == 0) && sb > sl &&
+	    entries <= VEH_ENTER_MAX_LINES) {
 		/* Shelley 287 (Astra S2b): the incoming sp is the one the
 		 * stack model already saved at the outermost entry —
 		 * uml_nt_veh_enter() stores sp_now in veh_stk.guest_sp. A
@@ -3190,6 +3235,15 @@ static void veh_diag(EXCEPTION_POINTERS *ep)
 			buf, end, sl, sb, (used * 100ull) / all, entries);
 		}
 	}
+	if (entries == VEH_ENTER_MAX_LINES + 1)
+		{ char rb[UML_NT_DIAG_CAP];
+
+		  STUB_DIAG(rb, "[veh-enter] budget exhausted pid %lu tid %lu "
+			"printed=%u entries=%llu — silence from here\n",
+			(unsigned long)GetCurrentProcessId(),
+			(unsigned long)GetCurrentThreadId(),
+			VEH_ENTER_MAX_LINES, entries - 1);
+		}
 	fault_forensics(ep);
 }
 
@@ -3212,6 +3266,17 @@ static LONG CALLBACK veh_dispatch(EXCEPTION_POINTERS *ep)
 
 static LONG CALLBACK veh_handler(EXCEPTION_POINTERS *ep)
 {
+	/* S561: the [fault-addr] budget starts, once per thread, on the thread
+	 * that will print the lines. TLS is zeroed anyway; initialising it here
+	 * keeps the policy's start visible in code rather than implied by BSS. */
+	{
+		static __thread int fa_b_ready;
+
+		if (!fa_b_ready) {
+			fa_b_ready = 1;
+			fa_budget_init(&fa_b);
+		}
+	}
 	/* Shelley 215: the very first thing that happens, before the switch
 	 * stack and before any ring write. If this counter ever exceeds the
 	 * entry-ring count at death, an exception did enter this handler and
