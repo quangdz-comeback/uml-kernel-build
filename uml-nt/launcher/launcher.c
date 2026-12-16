@@ -78,6 +78,8 @@ static void die(const char *what, unsigned long gle)
 static HANDLE g_job;	/* S523: declared before its first use in [lch] */
 
 static int lch_exit_rc;		/* S531 */
+static char g_lch_modbase[64];	/* S542 */
+static char g_lch_modsize[64];
 extern int lch_hook_calls;	/* S531: called by launcher_dump, defined below */
 
 static void lch_exit_print(void)
@@ -687,6 +689,32 @@ int main(int argc, char **argv)
 	}
 	SetUnhandledExceptionFilter(lch_filter);	/* S523 */
 	atexit(lch_exit_print);			/* S531 */
+	/* S542 (2): ASLR makes every caller address meaningless without the
+	 * module's own base. Print it, and hand both numbers to the kernel in
+	 * argv — the kernel cannot call GetModuleHandle. */
+	{
+		HMODULE hmod = GetModuleHandleA(NULL);
+		unsigned long long base = (unsigned long long)(uintptr_t)hmod;
+		unsigned long long size = 0;
+
+		if (hmod != NULL) {
+			unsigned char *pe = (unsigned char *)hmod;
+
+			if (pe[0] == 'M' && pe[1] == 'Z') {
+				unsigned long off = *(unsigned long *)(pe + 0x3c);
+
+				if (off + 0x50 < 0x100000)
+					size = *(unsigned int *)(pe + off + 0x50);
+			}
+		}
+		fprintf(stderr, "[lch] modbase=0x%llx modsize=0x%llx\n",
+			base, size);
+		fflush(stderr);
+		snprintf(g_lch_modbase, sizeof(g_lch_modbase),
+			 "uml_nt_modbase=0x%llx", base);
+		snprintf(g_lch_modsize, sizeof(g_lch_modsize),
+			 "uml_nt_modsize=0x%llx", size);
+	}
 	lch_phase("start");
 	create_boot_job();
 	lch_phase("job");
@@ -765,20 +793,26 @@ int main(int argc, char **argv)
 		 * run 37043758107). Count them. */
 		for (ni = 0; ni < n; ni++)
 			need += strlen(argv[2 + ni]) + 1;
+		need += strlen(g_lch_modbase) + 1 + strlen(g_lch_modsize) + 1;
 		char *strs2;
 		char *w;
 
 		kargv[0] = "vmlinux";
 		kargv[1] = no_early ? UML_NT_LPJ : "earlyprintk";
 		kargv[2] = no_early ? NULL : UML_NT_LPJ;
+		/* S542 (2): the module base travels to the kernel in argv. */
 		if (no_early) {
 			for (i = 0; i < (size_t)n; i++)
 				kargv[2 + i] = argv[2 + i];
-			kargv[2 + n] = NULL;
+			kargv[2 + n] = g_lch_modbase;
+			kargv[3 + n] = g_lch_modsize;
+			kargv[4 + n] = NULL;
 		} else {
 			for (i = 0; i < (size_t)n; i++)
 				kargv[3 + i] = argv[2 + i];
-			kargv[3 + n] = NULL;
+			kargv[3 + n] = g_lch_modbase;
+			kargv[4 + n] = g_lch_modsize;
+			kargv[5 + n] = NULL;
 		}
 		kenv[0] = "PATH=C:\\Windows\\System32";
 		kenv[1] = NULL;

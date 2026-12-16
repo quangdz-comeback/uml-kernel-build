@@ -366,6 +366,45 @@ void os_warn(const char *fmt, ...)
 /* S507: boot-flag reader for the A/B levers. Accepts both spellings the
  * harness may use — the kernel cmdline form (uml_nt_x=) and the env-style form
  * the launcher may forward (UML_NT_X=) — and caches nothing: callers cache. */
+/* S542 (2): a 64-bit boot argument (uml_nt_modbase=0x…), parsed the same way
+ * uml_nt_boot_flag parses its own — the launcher knows the module base, the
+ * kernel cannot call GetModuleHandle, so the number travels in argv. */
+unsigned long long uml_nt_boot_u64(const char *key)
+{
+	int i;
+	size_t kl = 0;
+
+	while (key[kl] != 0)
+		kl++;
+	for (i = 0; i < uml_boot.argc; i++) {
+		const char *a = uml_boot.argv[i];
+		unsigned long long v = 0;
+		int j = (int)kl + 1;
+
+		if (a == NULL)
+			continue;
+		if (__builtin_strncmp(a, key, kl) != 0 || a[kl] != '=')
+			continue;
+		if (a[j] == '0' && (a[j + 1] == 'x' || a[j + 1] == 'X'))
+			j += 2;
+		for (; a[j] != 0; j++) {
+			unsigned d;
+
+			if (a[j] >= '0' && a[j] <= '9')
+				d = (unsigned)(a[j] - '0');
+			else if (a[j] >= 'a' && a[j] <= 'f')
+				d = (unsigned)(a[j] - 'a') + 10;
+			else if (a[j] >= 'A' && a[j] <= 'F')
+				d = (unsigned)(a[j] - 'A') + 10;
+			else
+				break;
+			v = (v << 4) | d;
+		}
+		return v;
+	}
+	return 0;
+}
+
 int uml_nt_boot_flag(const char *key, int dflt)
 {
 	int i;
@@ -401,9 +440,53 @@ void os_dump_core(void)
 		/* S540: caller + the exception-vs-panic verdict. The frame list is
 		 * the crash reporter's job — OS code cannot capture it without the
 		 * kernel's own unwinder (ntabi keeps no RtlCapture... name). */
+		/* S542 (1): THE CALLER OF A PANIC. A panic has no exception record,
+		 * so the only place the call path survives is the HOST STACK. Scan
+		 * 4 KB up from our own frame for values inside the module
+		 * [base, base+size) and print them as OFFSETS (ASLR-proof), for
+		 * symbolising against the run's own artifact. */
+		{
+			extern unsigned long long uml_nt_boot_u64(const char *k);
+			unsigned long long base = uml_nt_boot_u64("uml_nt_modbase");
+			unsigned long long size = uml_nt_boot_u64("uml_nt_modsize");
+			unsigned long long *sp =
+				(unsigned long long *)__builtin_frame_address(0);
+			unsigned long long i, n = 0;
+			char b[192];
+			int m;
+
+			m = snprintf(b, sizeof(b), "[panic] why=%s caller=%p exc=%d "
+				     "modbase=0x%llx size=0x%llx\n",
+				     uml_nt_exc_seen_p() ? "os_dump_core" :
+				     "panic-at-call-site",
+				     __builtin_return_address(0),
+				     uml_nt_exc_seen_p(), base, size);
+			if (m > 0)
+				nt_console_write(b, (unsigned)m);
+			if (base != 0 && size != 0 && sp != NULL) {
+				for (i = 0; i < 512; i++) {
+					unsigned long long v = sp[i];
+
+					if (v < base || v >= base + size)
+						continue;
+					if (n < 8) {
+						m = snprintf(b, sizeof(b),
+							"[callers] %llu off=0x%llx "
+							"(raw=0x%llx)\n", n,
+							v - base, v);
+						if (m > 0)
+							nt_console_write(b,
+									 (unsigned)m);
+					}
+					n++;
+				}
+			}
+			m = snprintf(b, sizeof(b), "[callers] n=%llu (scan=512 qwords "
+				     "from rsp)\n", n);
+			if (m > 0)
+				nt_console_write(b, (unsigned)m);
+		}
 		uml_nt_lastprintk_dump();
-		os_info("[panic] why=os_dump_core caller=%p exc=%d\n",
-			__builtin_return_address(0), uml_nt_exc_seen_p());
 	}
 	/* Upstream: dump logs + core file via host tools. NT M1: flush
 	 * the console and terminate the process (dump-to-file at M4). */
