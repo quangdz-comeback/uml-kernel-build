@@ -101,7 +101,9 @@ I=$(grep -n 'uml_nt_fmap_inherit(g_fmap_parent_pid' "$O/skas/mmctx.c" | head -1 
 [ -n "$D" ] && [ -n "$I" ] && [ "$D" -lt "$I" ] \
 	|| { echo "FAIL: inherit runs before the drop ($D/$I)"; exit 1; }
 # the record rule: narrowest span, then newest seq
-grep -q 'span < best_span' "$S" || { echo "FAIL: no narrowest-span rule"; exit 1; }
+# S520 replaced "narrowest span" with "newest seq" — a later mapping owns the byte
+grep -q 'if (best == NULL || m->seq > best->seq)' "$S" \
+	|| { echo "FAIL: no newest-record rule"; exit 1; }
 grep -q 'm->seq > best->seq' "$S" || { echo "FAIL: no newest-seq tie-break"; exit 1; }
 grep -q 'm->seq = ++g_fmap_seq;' "$S" || { echo "FAIL: records carry no age"; exit 1; }
 

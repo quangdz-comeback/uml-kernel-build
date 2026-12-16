@@ -149,6 +149,8 @@ jobs:
           # S519: the stale-pointer refusal lives at the READ, and the site
           # audit is a printed table.
           bash uml-nt/tests/test_conn_audit.sh
+          # S522: the deferred file run must read from the mapping's own offset.
+          bash uml-nt/tests/test_lazy_file_off.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -266,6 +268,7 @@ jobs:
             uml-nt/tests/test_execpt.sh \
             uml-nt/tests/test_file_content.sh \
             uml-nt/tests/test_conn_audit.sh \
+            uml-nt/tests/test_lazy_file_off.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

@@ -1805,7 +1805,8 @@ static unsigned long long lazy_find_free(struct uml_nt_stub_conn *c,
 
 static int lazy_register(struct uml_nt_stub_conn *c, unsigned long long va,
 			 unsigned long long slen, struct file *f,
-			 unsigned long long fsize)
+			 unsigned long long fsize,
+			 unsigned long long file_off)
 {
 	struct uml_nt_lazy_region *r = NULL;
 	int i;
@@ -1823,7 +1824,22 @@ static int lazy_register(struct uml_nt_stub_conn *c, unsigned long long va,
 	get_file(f);
 	r->start = va;
 	r->end = va + slen;
-	r->file_off = 0;
+	/* S522: THE BUG. This was hardcoded 0, so every deferred run read the
+	 * file from ITS START — a libc text mapping made at file offset 0x25000
+	 * was filled with the file's FIRST bytes, and the guest then executed
+	 * ASCII from the file header ("…bufg\0name…") inside a legitimate libc
+	 * text page. 521's single MISMATCH is exactly this: the file says
+	 * `85 c2 89 35 …` (code) at offset 0xd3a96, the guest sees strings. */
+	r->file_off = file_off;
+	{
+		static int lsrc_n;
+
+		if (lsrc_n < 32) {
+			lsrc_n++;
+			os_info("[fmap-src] tag=lazy va=0x%llx len=0x%llx file=1 "
+				"off=0x%llx\n", va, slen, file_off);
+		}
+	}
 	r->fsize = fsize;
 	r->file = f;
 	r->used = 1;
@@ -2244,6 +2260,7 @@ void uml_nt_fmap_inherit(int from_pid, int to_pid)
 				continue;
 			g_fmap[j] = g_fmap[i];
 			g_fmap[j].pid = to_pid;
+			g_fmap[j].origin = "fork-inherit";
 			g_fmap_file[j] = g_fmap_file[i];
 			if (g_fmap_file[j] != NULL)
 				get_file(g_fmap_file[j]);
@@ -2419,10 +2436,16 @@ void uml_nt_fmap_miss_va(void *conn, const char *where, unsigned long long va,
 	g_fmap_miss++;
 	if (g_fmap_miss <= 3)
 		g_miss_va[g_fmap_miss - 1] = va;
-	if (g_fmap_miss <= 12 || (g_fmap_miss & 255) == 0)
+	if (g_fmap_miss <= 12 || (g_fmap_miss & 255) == 0) {
+		struct uml_nt_fmap *m = fmap_for_pid(pid, va);
+		const char *origin = m != NULL && m->origin != NULL ?
+			m->origin : "no-record";
+
 		os_info("[execpt] miss va=0x%llx file=%u prot=0x%x kind=%s "
-			"run=0x%llx off=0x%llx where=%s pid=%d miss_total=%lu\n",
-			va, file, prot, kind, run, off, where, pid, g_fmap_miss);
+			"run=0x%llx off=0x%llx vma_origin=%s where=%s pid=%d "
+			"miss_total=%lu\n", va, file, prot, kind, run, off,
+			origin, where, pid, g_fmap_miss);
+	}
 }
 
 void uml_nt_fmap_miss(const char *where, unsigned long long va, int pid)
@@ -2475,9 +2498,23 @@ int uml_nt_fmap_records(void)
 	return g_fmap_n;
 }
 
+static void uml_nt_fmap_note_tag(struct uml_nt_stub_conn *c,
+				 unsigned long long start,
+				 unsigned long long len,
+				 unsigned long long file_off, struct file *f,
+				 const char *tag);
 static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
 			    unsigned long long start, unsigned long long len,
 			    unsigned long long file_off, struct file *f)
+{
+	uml_nt_fmap_note_tag(c, start, len, file_off, f, "mmap");
+}
+
+static void uml_nt_fmap_note_tag(struct uml_nt_stub_conn *c,
+				 unsigned long long start,
+				 unsigned long long len,
+				 unsigned long long file_off, struct file *f,
+				 const char *tag)
 {
 	struct uml_nt_fmap *m = NULL;
 	int i;
@@ -2501,7 +2538,17 @@ static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
 	g_fmap_n++;
 	m->used = 1;
 	m->pid = (int)c->pid;
+	m->origin = tag;
 	m->seq = ++g_fmap_seq;
+	{
+		static int src_n;
+
+		if (src_n < 32) {
+			src_n++;
+			os_info("[fmap-src] tag=%s va=0x%llx len=0x%llx file=1 "
+				"off=0x%llx\n", tag, start, len, file_off);
+		}
+	}
 	m->start = start;
 	m->end = start + len;
 	m->file_off = file_off;
@@ -2830,7 +2877,7 @@ static unsigned long long sys_mmap_file(struct uml_nt_stub_conn *c,
 			if (cur == va && !(flags & SC_MAP_FIXED) && off == 0 &&
 			    lprot == SC_PROT_READ && len >= (1ull << 20) &&
 			    fsize != 0 &&
-			    lazy_register(c, va, slen, f, fsize) == 0) {
+			    lazy_register(c, va, slen, f, fsize, off) == 0) {
 				fdput(fdesc);
 				have_fdesc = 0;
 				os_info("[syscall] mmap file 0x%llx+%llu: "
