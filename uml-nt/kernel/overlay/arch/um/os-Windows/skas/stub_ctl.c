@@ -64,6 +64,9 @@
 #include <feedgate.h>
 
 /* S464: checked reader (defined in syscall.c). */
+/* S546: pid 1's conn, so its syscall ring can be read at death. */
+static struct uml_nt_stub_conn *g_init_conn;
+
 static unsigned g_arm_gate_n;	/* S479: refusals spoken */
 
 /* S470: '/bin/bash', '/bin/sh', or anything ending in '/bash' or '/sh'. */
@@ -2450,8 +2453,12 @@ static unsigned uml_nt_view_prot(struct uml_nt_stub_conn *c,
 	if (pf == 0)
 		return want;
 	if (g_view_prot_n++ < 32)
-		os_info("[view-prot] run=0x%llx va=0x%llx len=0x%llx wanted=0x%x "
-			"applied=0x%x rwx=%d\n", v->run_off, va, len, want, pf,
+		/* S546 (1): NAME THE RUN — one run's prot turns 29,713 lines
+		 * into 828, so which file it is must be a line. */
+		os_info("[view-prot] run=0x%llx va=0x%llx len=0x%llx file=? "
+			"off=0x%llx wanted=0x%x applied=0x%x pid=%d cmd=%d "
+			"rwx=%d\n", v->run_off, va, len, foff, want, pf,
+			(int)c->pid, (int)c->d->cmd,
 			pf == UML_NT_PAGE_EXECUTE_READWRITE ? 1 : 0);
 	g_view_last[g_view_at & 63].va = va;
 	g_view_last[g_view_at & 63].len = len;
@@ -14456,6 +14463,8 @@ int uml_nt_spawn_stub(struct uml_nt_stub_conn *c, unsigned long long entry_va,
 	c->proc = pi.hProcess;
 	c->thread = pi.hThread;
 	c->pid = pi.dwProcessId;
+	if (c->pid == 1 && g_init_conn == NULL)
+		g_init_conn = c;	/* S546: pid 1's own ring, at death */
 	if (dbg_want(c))
 		dbg_ctx_conn = c;
 	c->alive = 1;
@@ -14833,8 +14842,39 @@ void uml_nt_death_map_dump(void)
 		unsigned n = c->sc_total < 16 ? (unsigned)c->sc_total : 16u;
 		unsigned i;
 
+		{
+			extern unsigned uml_nt_con_tty_set_n(void);
+
+			/* S546 (3): the control number — same commit, other leg. */
+			os_info("[control] viewprot=%d tty_set=%u\n",
+				uml_nt_boot_flag("uml_nt_viewprot", 1),
+				uml_nt_con_tty_set_n());
+		}
 		os_info("[sc-tail] pid=%lu n=%u ring=%u\n",
 			(unsigned long)c->pid, n, (unsigned)c->sc_ri);
+		if (g_init_conn != NULL && g_init_conn != c) {
+			unsigned m = g_init_conn->sc_total < 16 ?
+				     (unsigned)g_init_conn->sc_total : 16u;
+			unsigned j;
+
+			os_info("[sc-tail] init-conn pid=%lu n=%u ring=%u\n",
+				(unsigned long)g_init_conn->pid, m,
+				(unsigned)g_init_conn->sc_ri);
+			for (j = 0; j < m; j++) {
+				unsigned sl = (unsigned)
+					((g_init_conn->sc_ri - m + j) % 200u);
+
+				os_info("[sc-tail] %u nr=%llu a0=0x%llx "
+					"a1=0x%llx a2=0x%llx ret=%lld "
+					"rip=0x%llx\n", j,
+					g_init_conn->sc_ring[sl].nr,
+					g_init_conn->sc_ring[sl].a0,
+					g_init_conn->sc_ring[sl].a1,
+					g_init_conn->sc_ring[sl].a2,
+					(long long)g_init_conn->sc_ring[sl].ret,
+					g_init_conn->sc_ring[sl].rip);
+			}
+		}
 		for (i = 0; i < n; i++) {
 			unsigned slot = (unsigned)((c->sc_ri - n + i) % 200u);
 

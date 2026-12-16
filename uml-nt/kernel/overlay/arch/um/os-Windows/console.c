@@ -480,12 +480,26 @@ int uml_nt_console_pending(void)
 /* S84: the port the console is being read on — the one with a parked reader,
  * else the one the last delivery used. Shared by the flush and the arm point so
  * both land on the same tty. */
+/* S546 (3): how often the console actually HAD a tty. With viewprot=0 the boot
+ * ran 29,713 lines and the console worked; with viewprot=1 it stopped at 828 with
+ * tty=NULL. This counter turns "does the console depend on viewprot" into a
+ * number on the log. */
+static unsigned g_con_tty_set_n;
+
+unsigned uml_nt_con_tty_set_n(void)
+{
+	return g_con_tty_set_n;
+}
+
 int nt_con_pick_port(void)
 {
 	int i;
 
 	for (i = 0; i < 2; i++) {
 		struct tty_struct *t = READ_ONCE(g_port[i].itty);
+
+		if (t != NULL)
+			g_con_tty_set_n++;
 
 		if (t != NULL && waitqueue_active(&t->read_wait) &&
 		    !work_pending(&g_port[i].buf.work)) {
