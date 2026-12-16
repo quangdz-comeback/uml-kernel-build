@@ -2079,7 +2079,52 @@ static const char *const flatwr_sites[] = {
 static unsigned long long g_image_gen[UML_NT_PHYS_MAX_RUNS];
 static struct uml_nt_phys *g_image_ph;
 
-unsigned long uml_nt_xcwr_count;	/* S525 */
+unsigned long uml_nt_xcwr_count;	/* S525/S526 */
+
+/* S526: the ring of the last writes into file-backed executable memory. */
+struct uml_nt_xcwr_rec {
+	unsigned long long seq, va, len, new, nr;
+	unsigned long pid;
+	int site;
+	int used;
+};
+#define UML_NT_XCWR_RING 64
+static struct uml_nt_xcwr_rec g_xcwr_ring[UML_NT_XCWR_RING];
+static unsigned g_xcwr_at;
+static unsigned long g_xcwr_total;
+static int g_xcwr_fp_n;
+
+/* S526 (1): at death, only the entries that touch the DEATH PAGE. */
+void uml_nt_xcwr_at_death(unsigned long long death_va)
+{
+	unsigned long long lo = death_va & ~0xfffull;
+	unsigned long long hi = lo + 0x1000;
+	unsigned i, shown = 0, n = g_xcwr_at < UML_NT_XCWR_RING ?
+		g_xcwr_at : UML_NT_XCWR_RING;
+
+	for (i = 0; i < n; i++) {
+		struct uml_nt_xcwr_rec *r = &g_xcwr_ring[i];
+
+		if (!r->used)
+			continue;
+		if (r->va >= hi || r->va + r->len <= lo)
+			continue;
+		if (shown >= 8)
+			break;
+		shown++;
+		os_info("[xcwr-at-death] seq=%llu pid=%lu va=0x%llx len=%llu "
+			"site=%d new=0x%llx — THIS write touched the death "
+			"page\n", r->seq, r->pid, r->va, r->len, r->site,
+			r->new);
+	}
+	if (shown == 0)
+		os_info("[xcwr-at-death] none (writer bypasses the write hook) "
+			"— %lu writes into file-backed exec runs were recorded, "
+			"none in [0x%llx,0x%llx)\n", g_xcwr_total, lo, hi);
+	else
+		os_info("[xcwr-at-death] entries=%u of total=%lu\n", shown,
+			g_xcwr_total);
+}
 
 static void flatwr_core(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 			unsigned long pid, unsigned long long nr,
@@ -2096,38 +2141,57 @@ static void flatwr_core(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 
 	if (ph == NULL)
 		return;
-	/* S525: XCWR — a write into a run that is (a) file-backed and (b)
-	 * EXECUTABLE. Library text is read-only by construction, so EVERY such
-	 * write is abnormal, and the site says which path made it (fill? COW?
-	 * refill? sigframe plant? uaccess?). A narrow filter, not a firehose:
-	 * the VMA at the VA is the test, the site is the answer. */
+	/* S526: XCWR AS A RING, not a print. 525 printed the FIRST 32 records
+	 * and they were all load-time fill/sweep, so the late writer (the only
+	 * one that matters) was invisible: with a filter whose DECIDING variable
+	 * is time, a global print budget is the wrong instrument. The last 64
+	 * writes are kept, and at death only the entries whose [va,va+len)
+	 * intersects the death page are printed. */
 	{
-		static int xcwr_n;
-		static unsigned long xcwr_total;
 		struct uml_nt_vma *xv = mm != NULL ?
 			uml_nt_vma_find(mm, va) : NULL;
 
 		if (xv != NULL && (xv->flags & UML_NT_VMA_FILE) &&
 		    uml_nt_prot_execable(xv->prot)) {
-			unsigned long long cur = 0;
+			struct uml_nt_xcwr_rec *r =
+				&g_xcwr_ring[g_xcwr_at & (UML_NT_XCWR_RING - 1)];
+			unsigned long long cur = 0, fp = 0;
 
-			xcwr_total++;
-			uml_nt_xcwr_count = xcwr_total;
 			if (off != (unsigned long long)-1LL) {
 				const unsigned long long *qp =
 					(const unsigned long long *)
 					((char *)uml_boot.physmem_base + off);
 
 				cur = *qp;
+				fp = *(const unsigned long long *)
+					((char *)uml_boot.physmem_base + off);
 			}
-			if (xcwr_n < 32) {
-				xcwr_n++;
-				os_info("[xcwr] seq=%llu pid=%lu va=0x%llx "
-					"old=- new=0x%llx site=%d len=%llu "
-					"nr=%llu xcwr_total=%lu\n",
-					(unsigned long long)nr, pid, va, cur,
-					site, len, nr, xcwr_total);
+			r->seq = nr;
+			r->pid = pid;
+			r->va = va;
+			r->len = len;
+			r->site = site;
+			r->nr = nr;
+			r->new = cur;
+			r->used = 1;
+			g_xcwr_at++;
+			g_xcwr_total++;
+			uml_nt_xcwr_count = g_xcwr_total;
+			/* S526 (2): the page fingerprint, so "0 entries at death"
+			 * plus "the page changed" proves the writer bypasses the
+			 * hook. Budgeted per page VA, not globally. */
+			if (g_xcwr_fp_n < 32) {
+				g_xcwr_fp_n++;
+				os_info("[xcwr-fp] seq=%llu va=0x%llx fp=0x%llx "
+					"site=%d xcwr_total=%lu\n",
+					(unsigned long long)nr,
+					va & ~0xfffull,
+					*(const unsigned long long *)
+					((char *)uml_boot.physmem_base +
+					 (off == (unsigned long long)-1LL ? 0 : off)) ,
+					site, g_xcwr_total);
 			}
+			(void)fp;
 		}
 	}
 	/* A flat write into a REGISTERED image run (any conn) with no
@@ -14507,11 +14571,7 @@ void uml_nt_death_map_dump(void)
 	/* S525 (2): does any XCWR record exist, and did the page change?
 	 * "no writer seen" plus "the bytes differ from the file" is the proof
 	 * that the write went around our hook (a direct view/memcpy). */
-	os_info("[xcwr] at death va=0x%llx total=%lu %s\n", rip,
-		uml_nt_xcwr_total(),
-		uml_nt_xcwr_total() == 0 ?
-		"none — no write into a file-backed exec run was seen: "
-		"the bytes changed OUTSIDE our write hooks" : "");
+	uml_nt_xcwr_at_death(rip);
 	{
 		unsigned long long f1[2] = {0, 0}, g1[2] = {0, 0};
 		unsigned long long fo = 0;
