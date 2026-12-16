@@ -22,6 +22,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 O="$HERE/../kernel/overlay/arch/um/os-Windows"
 S="$O/skas/syscall.c"
 C="$O/skas/stub_ctl.c"
+W="$HERE/../../.github/workflows/uml-nt-m55-systemd.yml"
 
 # ---- 1. the record keeps a real file handle ----------------------------
 grep -q 'static struct file \*g_fmap_file\[UML_NT_FMAP_GLOBAL\];' "$S" \
@@ -57,5 +58,36 @@ grep -q 'why = uml_nt_vma_class((void \*)c, rip);' "$C" \
 	|| { echo "FAIL: classifier split again"; exit 1; }
 grep -q 'uml_nt_conn_registered(o)' "$C" || { echo "FAIL: stale-conn guard gone"; exit 1; }
 grep -q 'uml_nt_boot_flag("uml_nt_dhyg", 0)' "$C" || { echo "FAIL: dhyg default changed"; exit 1; }
+
+# ---- 5. S517: the record belongs to a PROCESS, and dies with it -------
+grep -qF 'a record belongs to the PROCESS' "$O/include/syscall.h" \
+	|| { echo "FAIL: the record still has no pid"; exit 1; }
+grep -q 'fmap_for_pid(int pid, unsigned long long va)' "$S" \
+	|| { echo "FAIL: the lookup is not keyed by pid"; exit 1; }
+grep -q 'void uml_nt_fmap_drop_pid(int pid)' "$S" \
+	|| { echo "FAIL: no way to drop a process's records"; exit 1; }
+grep -q 'uml_nt_fmap_drop_pid((int)c->pid);' "$O/skas/mmctx.c" \
+	|| { echo "FAIL: records are not dropped at birth/teardown"; exit 1; }
+[ "$(grep -c 'uml_nt_fmap_drop_pid((int)c->pid);' "$O/skas/mmctx.c")" -ge 2 ] \
+	|| { echo "FAIL: only one of birth/teardown drops"; exit 1; }
+# the proof and the classifier both carry the pid
+grep -q 'uml_nt_fmap_file_read(c != NULL ? (int)c->pid : -1' "$C" \
+	|| { echo "FAIL: the proof is not keyed by pid"; exit 1; }
+grep -q 'uml_nt_fmap_class((int)c->pid, rip, &w)' "$C" \
+	|| { echo "FAIL: the classifier is not keyed by pid"; exit 1; }
+# (2) the one-entry-point line
+grep -q '\[bad-trap\] why-here seq=%llu prev_nr=%llu' "$C" \
+	|| { echo "FAIL: no why-here line"; exit 1; }
+grep -q 'ONE entry point, not seven bugs' "$C" \
+	|| { echo "FAIL: the one-entry-point verdict is not stated"; exit 1; }
+# (3) the kfault resolver must refuse non-kernel rips
+grep -q 'sym=(not kernel space)' "$W" \
+	|| { echo "FAIL: [kfault] still resolves guest rips against the kernel"; exit 1; }
+
+# a fork child inherits the parent's records (517b): dropping alone loses them
+grep -q 'void uml_nt_fmap_inherit(int from_pid, int to_pid)' "$S" \
+	|| { echo "FAIL: no inheritance on fork"; exit 1; }
+grep -q 'uml_nt_fmap_inherit(uml_nt_fork_pending_pid(), (int)c->pid);' "$O/skas/mmctx.c" \
+	|| { echo "FAIL: the child does not inherit"; exit 1; }
 
 echo "file_content: the guest's bytes and the file's bytes are compared, with a verdict"

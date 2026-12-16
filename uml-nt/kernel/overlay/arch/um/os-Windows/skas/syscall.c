@@ -2193,23 +2193,80 @@ static struct uml_nt_fmap g_fmap[UML_NT_FMAP_GLOBAL];
  * back at death and compared with what the guest sees. */
 static struct file *g_fmap_file[UML_NT_FMAP_GLOBAL];
 static int g_fmap_n;
+static int g_fmap_drop_budget = 16;
 
-static struct uml_nt_fmap *fmap_for(unsigned long long va)
+static struct uml_nt_fmap *fmap_for_pid(int pid, unsigned long long va)
 {
 	int i;
 
 	for (i = 0; i < g_fmap_n; i++)
-		if (g_fmap[i].used && va >= g_fmap[i].start &&
-		    va < g_fmap[i].end)
+		if (g_fmap[i].used && g_fmap[i].pid == pid &&
+		    va >= g_fmap[i].start && va < g_fmap[i].end)
 			return &g_fmap[i];
 	return NULL;
 }
 
+/* S517b: a FORK child inherits the parent's mappings (mm_clone copies the VMAs),
+ * so it must inherit the records too — 515's global table "fixed" the symptom by
+ * ignoring identity, and 517's pid key removed the symptom's cause but brought
+ * the miss back. Inheritance is the honest middle: same records, new pid. */
+void uml_nt_fmap_inherit(int from_pid, int to_pid)
+{
+	int i, n = 0;
+
+	if (from_pid <= 0 || to_pid <= 0 || from_pid == to_pid)
+		return;
+	for (i = 0; i < g_fmap_n && n < 32; i++) {
+		int j;
+
+		if (!g_fmap[i].used || g_fmap[i].pid != from_pid)
+			continue;
+		for (j = 0; j < UML_NT_FMAP_GLOBAL; j++) {
+			if (g_fmap[j].used)
+				continue;
+			g_fmap[j] = g_fmap[i];
+			g_fmap[j].pid = to_pid;
+			g_fmap_file[j] = g_fmap_file[i];
+			if (g_fmap_file[j] != NULL)
+				get_file(g_fmap_file[j]);
+			g_fmap_n++;
+			n++;
+			break;
+		}
+	}
+	if (n && g_fmap_drop_budget > 0) {
+		g_fmap_drop_budget--;
+		os_info("[execpt] inherit from=%d to=%d records=%d\n", from_pid,
+			to_pid, n);
+	}
+}
+
+/* S517: drop every record of a process — at exec-birth (a new image reuses the
+ * same VAs) and at teardown. Two triggers, deliberately both. */
+void uml_nt_fmap_drop_pid(int pid)
+{
+	int i, n = 0;
+
+	for (i = 0; i < g_fmap_n; i++)
+		if (g_fmap[i].used && g_fmap[i].pid == pid) {
+			g_fmap[i].used = 0;
+			if (g_fmap_file[i] != NULL) {
+				fput(g_fmap_file[i]);
+				g_fmap_file[i] = NULL;
+			}
+			n++;
+		}
+	if (n && g_fmap_drop_budget > 0) {
+		g_fmap_drop_budget--;
+		os_info("[execpt] drop pid=%d records=%d\n", pid, n);
+	}
+}
+
 /* S515: the classification of a VA that a GLOBAL record covers: 1 = found, and
  * *why names it. The two labels are the whole point of the slice. */
-int uml_nt_fmap_class(unsigned long long va, const char **why)
+int uml_nt_fmap_class(int pid, unsigned long long va, const char **why)
 {
-	struct uml_nt_fmap *m = fmap_for(va);
+	struct uml_nt_fmap *m = fmap_for_pid(pid, va);
 	unsigned long long off;
 	int k;
 
@@ -2234,7 +2291,8 @@ int uml_nt_fmap_class(unsigned long long va, const char **why)
  * file offset and the record id. The death rip sits in libc's PF_X text yet the
  * bytes there spell ASCII — either the guest jumped into a string, or our
  * file-backed read is serving the wrong offset. This decides which. */
-int uml_nt_fmap_file_read(unsigned long long va, unsigned long long *out16,
+int uml_nt_fmap_file_read(int pid, unsigned long long va,
+			  unsigned long long *out16,
 			  unsigned long long *foff, int *fid,
 			  const char **fname)
 {
@@ -2245,7 +2303,8 @@ int uml_nt_fmap_file_read(unsigned long long va, unsigned long long *out16,
 		loff_t pos;
 		unsigned char buf[16];
 
-		if (!m->used || va < m->start || va >= m->end)
+		if (!m->used || m->pid != pid || va < m->start ||
+		    va >= m->end)
 			continue;
 		if (g_fmap_file[i] == NULL)
 			return 0;
@@ -2271,7 +2330,7 @@ int uml_nt_fmap_covered(void *conn, unsigned long long va)
 	int i;
 
 	(void)conn;
-	if (fmap_for(va) != NULL)
+	if (c != NULL && fmap_for_pid((int)c->pid, va) != NULL)
 		return 1;
 	if (c == NULL)
 		return 0;
@@ -2347,7 +2406,8 @@ static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
 	if (c == NULL || f == NULL || len == 0)
 		return;
 	/* already covered? then the record exists (fresh+refill both land here) */
-	if (fmap_for(start) != NULL && fmap_for(start + len - 1) != NULL)
+	if (fmap_for_pid((int)c->pid, start) != NULL &&
+	    fmap_for_pid((int)c->pid, start + len - 1) != NULL)
 		return;
 	for (i = 0; i < UML_NT_FMAP_GLOBAL; i++) {
 		if (!g_fmap[i].used) {
@@ -2361,6 +2421,7 @@ static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
 		return;			/* table full: classification stays generic */
 	g_fmap_n++;
 	m->used = 1;
+	m->pid = (int)c->pid;
 	m->start = start;
 	m->end = start + len;
 	m->file_off = file_off;

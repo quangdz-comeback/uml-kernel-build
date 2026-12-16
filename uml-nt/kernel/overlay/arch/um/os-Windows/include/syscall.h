@@ -129,6 +129,10 @@ struct uml_nt_lazy_region {
  * mapping path. */
 #define UML_NT_FMAP_MAX 64
 struct uml_nt_fmap {
+	/* S517: a record belongs to the PROCESS that made the mapping. VAs are
+	 * reused across conns/execs, so a VA alone identified the wrong file
+	 * (516's MISMATCH: an ld.so.cache record explaining libc text). */
+	int pid;
 	unsigned long long start, end;	/* guest VA span of the mapping */
 	unsigned long long file_off;	/* file offset of `start` */
 	int nexec;			/* -1 = file not parsed */

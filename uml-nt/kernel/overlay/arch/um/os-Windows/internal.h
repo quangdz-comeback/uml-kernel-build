@@ -86,7 +86,9 @@ int uml_nt_bad_trap_count(void);
  * (coverage as a number). */
 int uml_nt_fmap_covered(void *conn, unsigned long long va);
 int uml_nt_fmap_records(void);
-int uml_nt_fmap_file_read(unsigned long long va, unsigned long long *out16,
+void uml_nt_fmap_drop_pid(int pid);
+void uml_nt_fmap_inherit(int from_pid, int to_pid);
+int uml_nt_fmap_file_read(int pid, unsigned long long va, unsigned long long *out16,
 			  unsigned long long *foff, int *fid,
 			  const char **fname);
 unsigned long uml_nt_fmap_miss_total(void);

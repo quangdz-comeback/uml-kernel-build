@@ -718,6 +718,13 @@ jobs:
                  | grep -oE "[0-9a-f]{6,}$" | sort -u | head -8)
           [ -n "$rips" ] || { echo "[kfault] no kernel-fault rip in this log"; exit 0; }
           for r in $rips; do
+            # S517: only a KERNEL-space rip has a symbol in this image (the kernel
+            # is linked at 0x60000000); a guest host/guest rip resolved against it
+            # produced nonsense like "_end+0x-60835859".
+            if [ $((0x$r)) -lt $((0x60000000)) ] || [ $((0x$r)) -ge $((0x61000000)) ]; then
+              echo "[kfault] rip=0x$r sym=(not kernel space) src=-" | tee -a "$F"
+              continue
+            fi
             sym=$(nm -n "$VMLINUX" | awk -v a="00000000$r" '$1<=a {s=$3; b=$1} END {print s"+0x"a-b}' 2>/dev/null)
             [ -n "$sym" ] || sym="?"
             src=$(addr2line -f -e "$VMLINUX" "0x$r" 2>/dev/null | paste -sd' ' -)

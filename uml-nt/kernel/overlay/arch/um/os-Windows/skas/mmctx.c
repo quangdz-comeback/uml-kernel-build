@@ -141,6 +141,13 @@ int uml_nt_mmctx_init(struct mm_id *id)
 
 	id->nt_conn = c;
 	uml_nt_conn_register(c);
+	/* S517: a new image reuses the same VAs — drop this pid's stale mapping
+	 * records at birth, so [file-content] can never explain one image's bytes
+	 * with another image's file. The teardown does the same. */
+	/* S517b: a fork child inherits the parent's mappings — and their records.
+	 * An exec birth has no parent pid, so this is a no-op there. */
+	uml_nt_fmap_inherit(uml_nt_fork_pending_pid(), (int)c->pid);
+	uml_nt_fmap_drop_pid((int)c->pid);
 	id->pid = (int)c->pid;
 	/* [fork-entry] audit (107/108): the two birth classes must be
 	 * tellable apart in the log — a fork-seeded conn carries the
@@ -295,6 +302,7 @@ void uml_nt_mmctx_destroy(struct mm_id *id)
 	 * that check ran out of order with the fork seed (d9808b9,
 	 * reverted). */
 	uml_nt_conn_unregister(c);
+	uml_nt_fmap_drop_pid((int)c->pid);	/* S517: teardown drops too */
 	c->dead_magic = UML_NT_CONN_DEAD;
 	kvfree(c);
 	id->nt_conn = NULL;

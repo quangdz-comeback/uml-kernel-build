@@ -14411,7 +14411,8 @@ void uml_nt_file_content_proof(void *conn, unsigned long long va,
 			__builtin_memcpy(g16, (char *)uml_boot.physmem_base + o,
 					 16);
 	}
-	got_file = uml_nt_fmap_file_read(va, f16, &foff, &fid, &fname);
+	got_file = uml_nt_fmap_file_read(c != NULL ? (int)c->pid : -1, va, f16,
+					 &foff, &fid, &fname);
 	os_info("[file-content] tag=%s file=%s offset=0x%llx vma_off=0x%llx "
 		"file_id=%d file16=%016llx%016llx guest16=%016llx%016llx "
 		"verdict=%s\n", tag == NULL ? "?" : tag, fname, foff,
@@ -14447,15 +14448,13 @@ const char *uml_nt_vma_class(void *conn, unsigned long long rip)
 		/* S515: the mapping table is global (a forked child inherits the
 		 * VMAs, not the bookkeeping), so ask it before anything else. */
 		if (uml_nt_fmap_covered((void *)c, rip)) {
-			extern int uml_nt_fmap_class(unsigned long long va,
+			extern int uml_nt_fmap_class(int pid,
+						     unsigned long long va,
 						     const char **why);
+			const char *w = NULL;
 
-			{
-				const char *w = NULL;
-
-				if (uml_nt_fmap_class(rip, &w) && w != NULL)
-					return w;
-			}
+			if (uml_nt_fmap_class((int)c->pid, rip, &w) && w != NULL)
+				return w;
 		}
 		for (i = 0; i < UML_NT_LAZY_MAX; i++) {
 			struct uml_nt_lazy_region *r = &c->lazy[i];
@@ -15244,6 +15243,15 @@ int uml_nt_pump_conn(struct uml_nt_stub_conn *c)
 			c->bad_trap_n++;
 			g_bad_trap_count++;
 			uml_nt_file_content_proof((void *)c, cur, "bad-trap");
+			os_info("[bad-trap] why-here seq=%llu prev_nr=%llu "
+				"prev_args=[0x%llx,0x%llx,0x%llx] "
+				"prev_trap=0x%llx(%s) -> cur=0x%llx(%s) "
+				"pid=%d — ONE entry point, not seven bugs\n",
+				(unsigned long long)c->d->req_seq, c->prev_nr,
+				c->prev_args[0], c->prev_args[1], c->prev_args[2],
+				c->prev_resume_rip,
+				c->prev_src ? c->prev_src : "none", cur, csrc,
+				(int)c->pid);
 			os_info("[bad-trap] seq=%llu pid=%d prev_trap=0x%llx "
 				"prev_src=%s prev_nr=%llu prev_args=[0x%llx,0x%llx,"
 				"0x%llx] cur=0x%llx cur_src=%s\n",
