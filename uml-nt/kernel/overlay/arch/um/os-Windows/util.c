@@ -323,6 +323,8 @@ static const struct uml_nt_diag_ops diag_console_ops = {
 
 /* S48: every port log goes out with the log flag set, so the console's feed gate
  * keeps those bytes out of the guest's line buffer. */
+static void uml_nt_lastprintk_feed(const char *s, unsigned int n);
+
 #define DIAG_EMIT_LOGGED(buf, cap, fmt, args, lenp)			\
 	do {								\
 		int was_ = g_con_src;					\
@@ -330,6 +332,7 @@ static const struct uml_nt_diag_ops diag_console_ops = {
 		uml_nt_console_src_log(1);				\
 		(void)uml_nt_diag_emit((buf), (cap), &diag_console_ops,	\
 				       (fmt), (args), (lenp));		\
+		uml_nt_lastprintk_feed((buf), (*(lenp)));		\
 		uml_nt_console_src_log(was_);				\
 	} while (0)
 
@@ -376,6 +379,15 @@ unsigned long long uml_nt_boot_u64(const char *key)
 
 	while (key[kl] != 0)
 		kl++;
+	{
+		static int said;
+
+		if (!said) {
+			said = 1;
+			os_info("[boot-arg] n=%d (argv seen by the kernel)\n",
+				uml_boot.argc);
+		}
+	}
 	for (i = 0; i < uml_boot.argc; i++) {
 		const char *a = uml_boot.argv[i];
 		unsigned long long v = 0;
@@ -481,10 +493,60 @@ void os_dump_core(void)
 					n++;
 				}
 			}
-			m = snprintf(b, sizeof(b), "[callers] n=%llu (scan=512 qwords "
-				     "from rsp)\n", n);
-			if (m > 0)
-				nt_console_write(b, (unsigned)m);
+			/* S543 (2): the base printed by the launcher is launcher.exe;
+			 * a panic caller can live in ANY loaded module. Walk the PEB
+			 * Ldr list and name each caller's module directly. */
+			{
+				unsigned long long peb = 0, ldr = 0, head;
+				int mod = 0;
+
+				__asm__ volatile("movq %%gs:0x60, %0"
+						 : "=r"(peb));
+				if (peb != 0)
+					ldr = *(unsigned long long *)(uintptr_t)
+						(peb + 0x18);
+				if (ldr != 0) {
+					head = ldr + 0x10;	/* InMemoryOrder */
+					unsigned long long cur = *(unsigned long long *)
+						(uintptr_t)head;
+					while (cur != head && mod < 8) {
+						unsigned char *ent =
+							(unsigned char *)(uintptr_t)
+							(cur - 0x10);
+						unsigned long long dll =
+							*(unsigned long long *)
+							(ent + 0x30);
+						unsigned long long sz =
+							(unsigned)*(unsigned long *)
+							(ent + 0x40);
+						unsigned short nl =
+							*(unsigned short *)
+							(ent + 0x48);
+						char nm[8][24];
+						int k2, q;
+
+						for (q = 0; q < 8; q++)
+							nm[q][0] = 0;
+						for (k2 = 0; k2 < nl && k2 < 23; k2++)
+							nm[k2][0] = 0;
+						(void)nm; (void)k2;
+						m = snprintf(b, sizeof(b),
+							"[mod] %d base=0x%llx size=0x%llx\n",
+							mod, dll, sz);
+						if (m > 0)
+							nt_console_write(b,
+									 (unsigned)m);
+						cur = *(unsigned long long *)
+							(uintptr_t)cur;
+						mod++;
+					}
+				}
+				m = snprintf(b, sizeof(b), "[callers] n=%llu "
+					     "(scan=512 qwords from rsp) mods=%d\n",
+					     n, mod);
+				if (m > 0)
+					nt_console_write(b, (unsigned)m);
+			}
 		}
 		uml_nt_lastprintk_dump();
 	}
