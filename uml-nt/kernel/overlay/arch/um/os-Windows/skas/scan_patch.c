@@ -21,6 +21,25 @@
  */
 typedef unsigned char u8_scan;
 
+/* S533: the host test compiles this file without the kernel's logger. */
+#ifdef UML_NT_SCAN_NO_LOG
+#define scan_log(...) do { } while (0)
+#else
+extern void os_info(const char *fmt, ...);
+#define scan_log(...) os_info(__VA_ARGS__)
+#endif
+
+/* S533: one line when the sweep is handed a pointer it must not read. */
+static void bad_scan_ptr(unsigned long caller, unsigned long ptr)
+{
+	static int n;
+
+	if (n++ > 4)
+		return;
+	scan_log("[scan-patch] bad-ptr=0x%lx caller=0x%lx src=%d\n",
+		 ptr, caller, 0);
+}
+
 static int addr_len(const u8_scan *p, const u8_scan *end)
 {
 	u8_scan m, mod, rm, s;
@@ -328,8 +347,21 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 	int pass;
 
 	(void)markp;
-	if (len < 2)
+	/* S533: THE SWEEP MUST NOT RUN OFF THE RUN. insn_len() already refuses to
+	 * decode past `end`, but a wild `buf` makes `end` itself meaningless, and
+	 * 532's death (insn_len+0x296, pte_write=1, kernel image) is a deref that
+	 * the decoder thought was in bounds. Two invariants, cheap and absolute:
+	 *   1. the span [buf, buf+len) must not wrap;
+	 *   2. buf must be non-NULL and len >= 2.
+	 * A violation is named, not tolerated. */
+	if (buf == 0 || len < 2) {
+		bad_scan_ptr(0, (unsigned long)buf);
 		return 0;
+	}
+	if ((unsigned long)buf + len < (unsigned long)buf) {
+		bad_scan_ptr(0, (unsigned long)buf);
+		return 0;
+	}
 
 	for (pass = 0; pass < 2; pass++) {
 		o = (pass == 0) ? 0 : entry_off;

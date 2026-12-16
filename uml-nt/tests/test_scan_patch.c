@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <unistd.h>
+#include <sys/mman.h>
 
 unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				    unsigned long entry_off, void *mark);
@@ -150,6 +152,35 @@ int main(void)
 		check("0f05 as a 66-prefixed imm16 untouched",
 		      n == 0 && buf[2] == 0x0f && buf[3] == 0x05);
 	}
+
+	/* 7 (S533): THE GUARD PAGE. The buffer ends exactly at a PROT_NONE
+	 * page: any read past `end` faults the test instead of the kernel. If
+	 * the sweep survives and patches nothing, the decoder never left the
+	 * run — which is exactly what insn_len+0x296 must not have done. */
+	{
+		long pg = sysconf(_SC_PAGESIZE);
+		unsigned char *m = mmap(NULL, pg * 2, PROT_READ | PROT_WRITE,
+					MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		unsigned char *tail;
+		unsigned long n2;
+
+		if (m == MAP_FAILED)
+			_exit(2);
+		if (mprotect(m + pg, pg, PROT_NONE) != 0)
+			_exit(2);
+		/* a long run of prefixes/0x0f right up to the boundary */
+		tail = m + pg - 16;
+		memset(tail, 0x0f, 16);
+		tail[0] = 0x66;
+		n2 = uml_nt_patch_syscalls(tail, 16, 0, mark);
+		check("sweep at a guard page patches nothing and does not read past",
+		      n2 == 0 && tail[1] == 0x0f);
+		munmap(m, pg * 2);
+	}
+
+	/* 8 (S533): a wild pointer is refused before any byte is read. */
+	check("NULL buffer is refused, not read",
+	      uml_nt_patch_syscalls(NULL, 64, 0, mark) == 0);
 
 	printf(fails ? "# FAIL\n" : "# all ok\n");
 	return fails != 0;
