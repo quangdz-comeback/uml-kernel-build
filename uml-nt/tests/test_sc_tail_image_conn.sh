@@ -21,8 +21,10 @@ grep -q '\[sc-tail\] image-conn pid=%lu' "$C" || { echo "FAIL: no image-conn tai
 
 # the window is gone; the replacement is anon + the image's own run.
 # (grep -c: the old window may survive only inside a comment)
-n_win=$(grep -c 'if (v->start >= 0x60000000ull && v->start < 0x61000000ull)' "$C" || true)
-[ "$n_win" = 0 ] || { echo "FAIL: 535's window is still live"; exit 1; }
+# (the same range legitimately labels kernel-image in uml_nt_vma_class; what must
+# not exist is a SKIP gated on the window)
+n_win=$(awk '/skip=1 why=kernel-image/{found=1} found && /0x61000000ull/{print "window"; exit}' "$C")
+[ -z "$n_win" ] || { echo "FAIL: 535's window still gates the skip"; exit 1; }
 grep -q 'v->run_off == 0x1700000ull || v->start == 0x60020000ull' "$C" \
 	|| { echo "FAIL: no replacement selector"; exit 1; }
 grep -q '!(v->flags & UML_NT_VMA_FILE) &&' "$C" \
