@@ -87,7 +87,22 @@ grep -q 'sym=(not kernel space)' "$W" \
 # a fork child inherits the parent's records (517b): dropping alone loses them
 grep -q 'void uml_nt_fmap_inherit(int from_pid, int to_pid)' "$S" \
 	|| { echo "FAIL: no inheritance on fork"; exit 1; }
-grep -q 'uml_nt_fmap_inherit(uml_nt_fork_pending_pid(), (int)c->pid);' "$O/skas/mmctx.c" \
+grep -q 'uml_nt_fmap_inherit(g_fmap_parent_pid, (int)c->pid);' "$O/skas/mmctx.c" \
 	|| { echo "FAIL: the child does not inherit"; exit 1; }
+
+# ---- S518: inherit where the fork handoff is readable, and pick the best ----
+grep -q 'g_fmap_parent_pid = uml_nt_fork_pending_pid();' "$O/skas/mmctx.c" \
+	|| { echo "FAIL: the parent pid is not captured on the forking task"; exit 1; }
+grep -q 'uml_nt_fmap_inherit(g_fmap_parent_pid, (int)c->pid);' "$O/skas/mmctx.c" \
+	|| { echo "FAIL: inherit does not use the captured parent"; exit 1; }
+# drop must precede inherit (a reused pid must not inherit stale records)
+D=$(grep -n 'uml_nt_fmap_drop_pid((int)c->pid);' "$O/skas/mmctx.c" | head -1 | cut -d: -f1)
+I=$(grep -n 'uml_nt_fmap_inherit(g_fmap_parent_pid' "$O/skas/mmctx.c" | head -1 | cut -d: -f1)
+[ -n "$D" ] && [ -n "$I" ] && [ "$D" -lt "$I" ] \
+	|| { echo "FAIL: inherit runs before the drop ($D/$I)"; exit 1; }
+# the record rule: narrowest span, then newest seq
+grep -q 'span < best_span' "$S" || { echo "FAIL: no narrowest-span rule"; exit 1; }
+grep -q 'm->seq > best->seq' "$S" || { echo "FAIL: no newest-seq tie-break"; exit 1; }
+grep -q 'm->seq = ++g_fmap_seq;' "$S" || { echo "FAIL: records carry no age"; exit 1; }
 
 echo "file_content: the guest's bytes and the file's bytes are compared, with a verdict"

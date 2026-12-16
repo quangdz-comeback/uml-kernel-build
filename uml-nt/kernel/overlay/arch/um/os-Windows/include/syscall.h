@@ -133,6 +133,7 @@ struct uml_nt_fmap {
 	 * reused across conns/execs, so a VA alone identified the wrong file
 	 * (516's MISMATCH: an ld.so.cache record explaining libc text). */
 	int pid;
+	unsigned long long seq;		/* S518: newest wins when spans tie */
 	unsigned long long start, end;	/* guest VA span of the mapping */
 	unsigned long long file_off;	/* file offset of `start` */
 	int nexec;			/* -1 = file not parsed */

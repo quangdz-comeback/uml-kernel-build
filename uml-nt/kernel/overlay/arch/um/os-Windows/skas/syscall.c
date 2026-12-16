@@ -2194,16 +2194,32 @@ static struct uml_nt_fmap g_fmap[UML_NT_FMAP_GLOBAL];
 static struct file *g_fmap_file[UML_NT_FMAP_GLOBAL];
 static int g_fmap_n;
 static int g_fmap_drop_budget = 16;
+static unsigned long long g_fmap_seq;	/* S518: record age */
 
+/* S518 (2): several records can cover one VA inside the same pid (a file mapped,
+ * unmapped, another mapped over the same address). "First match" made ld.so.cache
+ * win over libc. The rule is now: NARROWEST span (the mapping that actually owns
+ * the byte), and among equals the NEWEST seq. */
 static struct uml_nt_fmap *fmap_for_pid(int pid, unsigned long long va)
 {
+	struct uml_nt_fmap *best = NULL;
+	unsigned long long best_span = ~0ull;
 	int i;
 
-	for (i = 0; i < g_fmap_n; i++)
-		if (g_fmap[i].used && g_fmap[i].pid == pid &&
-		    va >= g_fmap[i].start && va < g_fmap[i].end)
-			return &g_fmap[i];
-	return NULL;
+	for (i = 0; i < g_fmap_n; i++) {
+		struct uml_nt_fmap *m = &g_fmap[i];
+		unsigned long long span;
+
+		if (!m->used || m->pid != pid || va < m->start || va >= m->end)
+			continue;
+		span = m->end - m->start;
+		if (span < best_span ||
+		    (span == best_span && (best == NULL || m->seq > best->seq))) {
+			best = m;
+			best_span = span;
+		}
+	}
+	return best;
 }
 
 /* S517b: a FORK child inherits the parent's mappings (mm_clone copies the VMAs),
@@ -2422,6 +2438,7 @@ static void uml_nt_fmap_note(struct uml_nt_stub_conn *c,
 	g_fmap_n++;
 	m->used = 1;
 	m->pid = (int)c->pid;
+	m->seq = ++g_fmap_seq;
 	m->start = start;
 	m->end = start + len;
 	m->file_off = file_off;

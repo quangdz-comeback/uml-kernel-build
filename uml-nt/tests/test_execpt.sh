@@ -148,8 +148,8 @@ grep -q 'uml_nt_fmap_miss_summary();' "$P" \
 # ---- 7. S515: a GLOBAL, inherited table; honest print budget -----------
 grep -q 'define UML_NT_FMAP_GLOBAL 256' "$S" \
 	|| { echo "FAIL: the record table is not global (fork loses it)"; exit 1; }
-grep -q 'static struct uml_nt_fmap \*fmap_for(unsigned long long va)' "$S" \
-	|| { echo "FAIL: no global lookup by VA"; exit 1; }
+grep -q 'static struct uml_nt_fmap \*fmap_for_pid(int pid, unsigned long long va)' "$S" \
+	|| { echo "FAIL: no lookup by (pid, VA)"; exit 1; }
 grep -q 'uml_nt_fmap_covered((void \*)c, rip)' "$C" \
 	|| { echo "FAIL: the classifier does not consult the global table"; exit 1; }
 grep -q 'int uml_nt_fmap_class(unsigned long long va, const char \*\*why)' "$S" \

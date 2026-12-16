@@ -66,6 +66,12 @@ static int g_mmctx_phys_inited;
 /* init_new_context body (CONFIG_OS_WINDOWS). Returns 0 on success,
  * -errno on failure — mm_init() aborts the mm (and the exec/fork)
  * exactly like the upstream start_userspace failure. */
+/* S518: the fork handoff is PER TASK, and the conn is born on a SPAWN THREAD —
+ * so asking uml_nt_fork_pending_pid() there answers "no fork" (that was 517's
+ * placement bug: inherit never ran, miss went 0 -> 17.573). Capture it here, on
+ * the forking task's own stack, and hand it to the birth below. */
+static int g_fmap_parent_pid = -1;
+
 int uml_nt_mmctx_init(struct mm_id *id)
 {
 	struct uml_nt_stub_conn *c;
@@ -73,6 +79,8 @@ int uml_nt_mmctx_init(struct mm_id *id)
 	struct uml_nt_mm *mm;
 	ULONG tid;
 	HANDLE th;
+
+	g_fmap_parent_pid = uml_nt_fork_pending_pid();	/* S518 */
 
 	id->nt_conn = NULL;
 	id->pid = -1;
@@ -146,8 +154,11 @@ int uml_nt_mmctx_init(struct mm_id *id)
 	 * with another image's file. The teardown does the same. */
 	/* S517b: a fork child inherits the parent's mappings — and their records.
 	 * An exec birth has no parent pid, so this is a no-op there. */
-	uml_nt_fmap_inherit(uml_nt_fork_pending_pid(), (int)c->pid);
+	/* S518: drop first (a reused pid must not inherit stale records), then
+	 * inherit from the parent captured on the forking task. */
 	uml_nt_fmap_drop_pid((int)c->pid);
+	uml_nt_fmap_inherit(g_fmap_parent_pid, (int)c->pid);
+	g_fmap_parent_pid = -1;
 	id->pid = (int)c->pid;
 	/* [fork-entry] audit (107/108): the two birth classes must be
 	 * tellable apart in the log — a fork-seeded conn carries the
