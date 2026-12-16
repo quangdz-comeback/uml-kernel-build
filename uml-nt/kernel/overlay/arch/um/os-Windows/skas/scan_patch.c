@@ -389,11 +389,27 @@ void uml_nt_scan_ctx(unsigned long long guest, unsigned long long run_start,
 	g_scan_ctx.caller = caller;
 }
 
+/* S550 (2): FOUND vs PATCHED. If the sweep saw a syscall at an instruction
+ * boundary and did not patch it, the guest will execute `syscall` at ring 3 —
+ * a privileged instruction — and die without a message. That is a candidate for
+ * "init exits 0" that costs one line to rule in or out. */
+static void sweep_say(unsigned long found, unsigned long patched,
+		      unsigned long giveup, unsigned long skipped,
+		      unsigned long len)
+{
+	static int said;
+
+	if (said++ < 8)
+		scan_log("[sweep] found=%lu patched=%lu giveup=%lu skipped=%lu "
+			 "len=0x%lx\n", found, patched, giveup, skipped, len);
+}
+
 unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				    unsigned long entry_off, void *markp)
 {
 	u8_scan *b = buf, *end;
 	unsigned long o, patched = 0;
+	unsigned found = 0, giveup_n = 0, skipped = 0;
 	int pass;
 
 	(void)markp;
@@ -526,10 +542,14 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				 * jmpq-class faults). Stop this run, loudly. */
 				{
 					if (++run_l0 >= 8) {
+						giveup_n++;
 						scan_log("[decode] give-up "
 							 "run at=0x%llx n=%d\n",
 							 (unsigned long long)o,
 							 run_l0);
+						sweep_say(found, patched,
+							  giveup_n, skipped,
+							  len);
 						return patched;
 					}
 				}
@@ -538,6 +558,7 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 			}
 			run_l0 = 0;
 			if (L == 2 && b[o] == 0x0F && b[o + 1] == 0x05) {
+				found++;
 				static int w_said;
 
 				/* S537 (5): every patch names its VA, so a write into a
@@ -551,5 +572,6 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 			o += L;
 		}
 	}
+	sweep_say(found, patched, giveup_n, skipped, len);
 	return patched;
 }

@@ -1053,6 +1053,8 @@ rollback_anon:
  * would need the uaccess-style COW surgery first (loud log, later
  * slice). */
 
+int uml_nt_img_conn_is(void *conn);	/* S550 */
+
 /* scan_patch.c (binfmt.c re-declares the same way — no shared header
  * yet); the mark scratch must be >= len bytes. */
 unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
@@ -6688,8 +6690,19 @@ out:
 				(unsigned long)c->pid, n, msg);
 		}
 	}
-	if (uml_nt_conn_is_login(c) || c->chain_login) {
+	/* S550 (1): THE RING ONLY RECORDS LOGIN CONNS — that is why the image
+	 * conn's [sc-tail] was n=0. Recording is extended to the conn that maps
+	 * the image, so init's last syscalls exist at death. */
+	if (uml_nt_conn_is_login(c) || c->chain_login ||
+	    uml_nt_img_conn_is(c)) {
+		static int ws_said;
 		unsigned slot = c->sc_ri;
+
+		if (!ws_said) {
+			ws_said = 1;
+			os_info("[sc-ring] write-site=syscall.c cond=login|chain|"
+				"image-conn\n");
+		}
 
 		/* S435: sticky. The death dump used to re-read these flags at
 		 * teardown, by which time they can be clear — the ledger was

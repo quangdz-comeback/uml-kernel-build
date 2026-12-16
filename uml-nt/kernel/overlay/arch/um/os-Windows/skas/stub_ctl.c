@@ -66,7 +66,14 @@
 /* S464: checked reader (defined in syscall.c). */
 /* S546: pid 1's conn, so its syscall ring can be read at death. */
 static struct uml_nt_stub_conn *g_init_conn;
-static struct uml_nt_stub_conn *g_img_conn;	/* S548: maps run 0x19c0000 */
+static struct uml_nt_stub_conn *g_img_conn;	/* S548: the conn that maps the image */
+
+/* S550: the syscall ring records this conn too, so init's last syscalls exist
+ * at death (it was login-only, which is why [sc-tail] kept printing n=0). */
+int uml_nt_img_conn_is(void *conn)
+{
+	return conn != NULL && conn == (void *)g_img_conn;
+}
 
 static unsigned g_arm_gate_n;	/* S479: refusals spoken */
 
@@ -14876,6 +14883,12 @@ void uml_nt_death_map_dump(void)
 		}
 		os_info("[sc-tail] pid=%lu n=%u ring=%u\n",
 			(unsigned long)c->pid, n, (unsigned)c->sc_ri);
+		if (g_img_conn == NULL || g_img_conn == c) {
+			/* S550: no guessed conn — say which one holds the most. */
+			os_info("[sc-tail] busiest pid=%lu n=%u ring=%u\n",
+				(unsigned long)c->pid, (unsigned)n,
+				(unsigned)c->sc_ri);
+		}
 		if (g_img_conn != NULL && g_img_conn != c) {
 			unsigned m = g_img_conn->sc_total < 16 ?
 				     (unsigned)g_img_conn->sc_total : 16u;
