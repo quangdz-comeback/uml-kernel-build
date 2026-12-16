@@ -80,6 +80,13 @@ int uml_nt_death_p(void)
 	return g_death_p;
 }
 
+/* S555: os_dump_core's first act — so every ring entry recorded from inside the
+ * dump is marked and filtered, not printed as a syscall. */
+void uml_nt_death_begin(void)
+{
+	g_death_p = 1;
+}
+
 int uml_nt_img_conn_is(void *conn)
 {
 	return conn != NULL && conn == (void *)g_img_conn;
@@ -14886,7 +14893,7 @@ void uml_nt_death_map_dump(void)
 	 * "ld.so called exit_group early" and "a syscall lied" are distinguishable
 	 * lines. */
 	{
-		unsigned n = c->sc_total < 16 ? (unsigned)c->sc_total : 16u;
+		unsigned n = c->sc_total < 32 ? (unsigned)c->sc_total : 32u;	/* S555 */
 		unsigned i;
 
 		{
@@ -14943,8 +14950,9 @@ void uml_nt_death_map_dump(void)
 				os_info("%s\n", pb);
 			}
 		}
-		os_info("[sc-tail] pid=%lu n=%u ring=%u\n",
-			(unsigned long)c->pid, n, (unsigned)c->sc_ri);
+		os_info("[sc-tail] pid=%lu n=%u total=%llu ring=%u\n",
+			(unsigned long)c->pid, n,
+			(unsigned long long)c->sc_total, (unsigned)c->sc_ri);
 		/* S554 (1): WHAT DID ld.so ASK FOR? openat/newfstatat/access carry a
 		 * pathname in a1; print it even when the answer was ENOENT. */
 		for (i = 0; i < n; i++) {
@@ -14960,8 +14968,22 @@ void uml_nt_death_map_dump(void)
 			if (nr != 257 && nr != 262 && nr != 21 &&
 			    nr != 2 && nr != 4 && nr != 80)
 				continue;
-			if (pv < 0x60000000ull || pv >= 0x70000000ull)
-				continue;
+			{
+				/* S555 (1): read the pathname through the PHYSMEM
+				 * flat view, not the kernel's own address space
+				 * (554 printed "?????t????R??" because it did). */
+				unsigned long long poff;
+
+				if (!uml_nt_fmap_off_of(
+					    (int)c->sc_ring[slot].pid, pv,
+					    &poff))
+					continue;
+				if (poff >= (unsigned long long)
+					    uml_boot.physmem_size)
+					continue;
+				pv = (unsigned long long)uml_boot.physmem_base
+				     + poff;
+			}
 			pn = snprintf(pb, sizeof(pb), "[sc-path] %u nr=%llu ret=%lld path=\"",
 				      i, nr, (long long)c->sc_ring[slot].ret);
 			for (k2 = 0; k2 < 120; k2++) {

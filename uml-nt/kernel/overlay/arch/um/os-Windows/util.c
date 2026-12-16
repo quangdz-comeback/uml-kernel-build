@@ -440,6 +440,9 @@ int uml_nt_boot_flag(const char *key, int dflt)
 
 void os_dump_core(void)
 {
+	extern void uml_nt_death_begin(void);
+
+	uml_nt_death_begin();	/* S555: BEFORE any dump work records ring entries */
 	/* S540 (1): PANIC OR EXCEPTION? Every round since 535 has treated this
 	 * death as an exception (looking for an EXCEPTION_RECORD) and found none —
 	 * because os_dump_core is also reached by an ACTIVE panic: a consistency

@@ -224,6 +224,8 @@ jobs:
           bash uml-nt/tests/test_stubtest_gate.sh
           # S554: ld.so's path questions, and panic junk marked.
           bash uml-nt/tests/test_sc_path_strings.sh
+          # S555: guest names read in the guest's memory; 32-entry tail with total.
+          bash uml-nt/tests/test_sc_path_physmem.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -371,6 +373,7 @@ jobs:
             uml-nt/tests/test_sc_write_bytes.sh \
             uml-nt/tests/test_stubtest_gate.sh \
             uml-nt/tests/test_sc_path_strings.sh \
+            uml-nt/tests/test_sc_path_physmem.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
