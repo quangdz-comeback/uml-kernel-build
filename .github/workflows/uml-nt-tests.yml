@@ -232,6 +232,10 @@ jobs:
           bash uml-nt/tests/test_plan_op_effective.sh
           # S558: fetch.sh can carry a rotation candidate through the same pin path.
           bash uml-nt/tests/test_fetch_rotation_versions.sh
+          # S559: the ladder rungs, the verifier, and apply.sh unchanged on a
+          # clean series.
+          python3 uml-nt/tests/test_series_ladder.py
+          bash uml-nt/tests/test_apply_sh_strict_unchanged.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).

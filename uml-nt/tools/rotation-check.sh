@@ -33,6 +33,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"			# …/uml-nt
 SERIES="${SERIES:-$ROOT/kernel/patches}"
 OVERLAY="${OVERLAY:-$ROOT/kernel/overlay}"
+# D30: the pristine reference for the merge3 rung (only files the series edits)
+REFERENCE="${REFERENCE:-$ROOT/kernel/reference}"
 FETCH="$ROOT/kernel/fetch.sh"
 
 no_fetch=0
@@ -75,36 +77,23 @@ echo "[rotation] version=$V tree=$TREE"
 cp -a "$OVERLAY/." "$TREE/" || { echo "[rotation] overlay copy FAILED"; exit 2; }
 echo "[rotation] overlay: copied"
 
-# ---- the series, patch by patch, naming file + hunk on failure --------------
-clean=0
-failed=0
-already=0
-total=0
-for p in "$SERIES"/*.patch; do
-	total=$((total + 1))
-done
-idx=0
-for p in "$SERIES"/*.patch; do
-	idx=$((idx + 1))
-	name=$(basename "$p")
-	if out=$(patch -N -p1 --dry-run -d "$TREE" -i "$p" 2>&1); then
-		patch -s -N -p1 -d "$TREE" -i "$p" >/dev/null 2>&1
-		clean=$((clean + 1))
-		printf '[rotation] patch %02d/%02d clean  %s\n' "$idx" "$total" "$name"
-	elif printf '%s\n' "$out" | grep -qi 'previously applied\|Reversed'; then
-		already=$((already + 1))
-		printf "[rotation] patch %02d/%02d already-applied %s\n" "$idx" "$total" "$name"
-	else
-		failed=$((failed + 1))
-		file=$(printf '%s\n' "$out" | sed -n 's/^checking file \(.*\)$/\1/p' | head -1)
-		hunk=$(printf '%s\n' "$out" | sed -n 's/^Hunk #\([0-9]*\) FAILED.*/\1/p' | head -1)
-		printf '[rotation] patch %02d/%02d FAILED %s file=%s hunk=%s\n' \
-			"$idx" "$total" "$name" "${file:-?}" "${hunk:-?}"
-		printf '%s\n' "$out" | sed 's/^/[rotation]   /'
-	fi
-done
+# ---- the series through the LADDER (D30), level per patch printed -----------
+# rungs: git apply -C3 -> -C1 -> -C0 -> patch --fuzz=3 -> three-way merge against
+# the in-repo pristine reference/ tree; every applied patch is verified line by
+# line (added lines must be present) before it is accepted.
+SUMM="$(mktemp)"
+python3 "$ROOT/tools/series_apply.py" --tree "$TREE" --series "$SERIES" \
+	${REFERENCE:+--reference "$REFERENCE"} --report "$SUMM" \
+	| sed 's/^/[rotation] /'
+clean=$(awk -F'\t' '$3=="ok"' "$SUMM" | wc -l)
+failed=$(awk -F'\t' '$3=="fail"' "$SUMM" | wc -l)
+laddered=$(awk -F'\t' '$3=="ok" && $2!="strict(-C3)" && $2!="already"' "$SUMM" | wc -l)
+already=$(awk -F'\t' '$2=="already"' "$SUMM" | wc -l)
+leveltab=$(awk -F'\t' '$3=="ok" && $2!="strict(-C3)" && $2!="already" {print "  " $1 " -> " $2}' "$SUMM")
+rm -f "$SUMM"
 
-echo "[rotation] summary clean=$clean already=$already failed=$failed (of $total)"
+echo "[rotation] summary clean=$clean strict=$((clean-laddered-already)) laddered=$laddered already=$already failed=$failed"
+[ -n "$leveltab" ] && printf "[rotation] ladder:\n%s\n" "$leveltab"
 [ "$failed" = 0 ] && echo "[rotation] verdict: CLEAN — the series applies to $V" \
 	|| echo "[rotation] verdict: NOT CLEAN — make the series tolerant (ARCHITECTURE D30), do not rewrite the overlay"
 [ "$failed" = 0 ]
