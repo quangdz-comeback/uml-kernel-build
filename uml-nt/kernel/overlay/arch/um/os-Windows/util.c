@@ -205,8 +205,58 @@ static void feed_gate_sink(const char *s, unsigned int n)
 	}
 }
 
+/* S540 (2): THE LAST EIGHT LINES BEFORE THE DEATH. A panic always has a
+ * sentence before it (BUG:, WARNING:, stack overflow, "os_dump_core") and this
+ * log has never printed it. The ring is filled by the console writer itself, so
+ * every path that can print — os_info, printk, raw writes — feeds it. */
+static struct {
+	char line[8][160];
+	unsigned long long n;
+} g_lp;
+static char g_lp_cur[160];
+static unsigned int g_lp_len;
+
+static void uml_nt_lastprintk_feed(const char *s, unsigned int n)
+{
+	unsigned int i;
+
+	for (i = 0; i < n; i++) {
+		char ch = s[i];
+
+		if (ch == '\n') {
+			memcpy(g_lp.line[g_lp.n % 8], g_lp_cur, g_lp_len);
+			g_lp.line[g_lp.n % 8][g_lp_len] = 0;
+			g_lp.n++;
+			g_lp_len = 0;
+			continue;
+		}
+		if (g_lp_len < sizeof(g_lp_cur) - 1)
+			g_lp_cur[g_lp_len++] = ch;
+	}
+}
+
+void uml_nt_lastprintk_dump(void);	/* S540 (2) */
+
+void uml_nt_lastprintk_dump(void)
+{
+	unsigned long long k, i;
+	unsigned int n = g_lp.n < 8 ? (unsigned int)g_lp.n : 8;
+
+	for (k = 0; k < n; k++) {
+		unsigned long long idx = (g_lp.n - n + k) % 8;
+		char b[192];
+		int m = snprintf(b, sizeof(b), "[lastprintk] %s\n",
+				 g_lp.line[idx]);
+
+		if (m > 0)
+			nt_console_write(b, (unsigned int)m);
+	}
+	(void)i;
+}
+
 void nt_console_write(const char *s, unsigned int n)
 {
+	uml_nt_lastprintk_feed(s, n);
 	IO_STATUS_BLOCK iosb;
 	NTSTATUS st;
 
@@ -325,6 +375,22 @@ int uml_nt_boot_flag(const char *key, int dflt)
 
 void os_dump_core(void)
 {
+	/* S540 (1): PANIC OR EXCEPTION? Every round since 535 has treated this
+	 * death as an exception (looking for an EXCEPTION_RECORD) and found none —
+	 * because os_dump_core is also reached by an ACTIVE panic: a consistency
+	 * check calling it directly. exc tells them apart: 1 only when the VEH
+	 * latch has fired (a real exception entered the process), 0 for a panic.
+	 * The 8 frames say WHO called, so the "why" has a name and a site. */
+	{
+		extern int uml_nt_exc_seen_p(void);
+
+		/* S540: caller + the exception-vs-panic verdict. The frame list is
+		 * the crash reporter's job — OS code cannot capture it without the
+		 * kernel's own unwinder (ntabi keeps no RtlCapture... name). */
+		uml_nt_lastprintk_dump();
+		os_info("[panic] why=os_dump_core caller=%p exc=%d\n",
+			__builtin_return_address(0), uml_nt_exc_seen_p());
+	}
 	/* Upstream: dump logs + core file via host tools. NT M1: flush
 	 * the console and terminate the process (dump-to-file at M4). */
 	uml_nt_console_src_log(1);

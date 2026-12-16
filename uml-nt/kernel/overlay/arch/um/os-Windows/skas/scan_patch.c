@@ -24,6 +24,7 @@ typedef unsigned char u8_scan;
 /* S533: the host test compiles this file without the kernel's logger. */
 #ifdef UML_NT_SCAN_NO_LOG
 #define scan_log(...) do { } while (0)
+#define scan_snprintf snprintf
 static int uml_nt_boot_flag(const char *k, int d)
 {
 	(void)k;
@@ -31,6 +32,8 @@ static int uml_nt_boot_flag(const char *k, int d)
 }
 #else
 extern void os_info(const char *fmt, ...);
+extern int snprintf(char *buf, unsigned long n, const char *fmt, ...);
+#define scan_snprintf snprintf
 extern int uml_nt_boot_flag(const char *key, int def);
 #define scan_log(...) os_info(__VA_ARGS__)
 #endif
@@ -473,6 +476,7 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 		if (pass == 1 && entry_off >= len)
 			continue;
 		while (o + 2 <= len) {
+			static int run_l0;
 			int L = insn_len(b + o, end);
 
 			/* S538 (3): the INPUT BYTES at the decode pointer, so a
@@ -513,17 +517,48 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 						g_scan_ctx.guest +
 						(unsigned long long)o;
 
-					scan_log("[decode] L=%d at=0x%llx "
-						 "guest_va=0x%llx bytes16=",
-						 L, (unsigned long long)o,
-						 gva);
-					for (k = 0; k < nb; k++)
-						scan_log("%02x", b[o + k]);
-					scan_log("\n");
+					{
+						/* S540 (4): ONE snprintf for the
+						 * whole line — chunked scan_log
+						 * left bytes16 empty (539). */
+						char dl[160];
+						int dn, off2 = 0, k2;
+
+						dn = scan_snprintf(dl, sizeof(dl),
+							"[decode] L=%d at=0x%llx "
+							"guest_va=0x%llx bytes16=",
+							L, (unsigned long long)o,
+							gva);
+						for (k2 = 0; k2 < (int)nb &&
+						     dn + off2 < (int)sizeof(dl) - 3;
+						     k2++, off2 += 2)
+							scan_snprintf(dl + dn + off2,
+								 3, "%02x",
+								 b[o + k2]);
+						if (dn > 0)
+							scan_log("%s\n", dl);
+						(void)k;
+					}
+				}
+				/* S540 (5): GIVE-UP. Eight unbreakable bytes in
+				 * a row mean this is not an instruction stream;
+				 * walking on only manufactures false hits (and the
+				 * jmpq-class faults). Stop this run, loudly. */
+				{
+					static int run_l0;
+
+					if (++run_l0 >= 8) {
+						scan_log("[decode] give-up "
+							 "run at=0x%llx n=%d\n",
+							 (unsigned long long)o,
+							 run_l0);
+						return patched;
+					}
 				}
 				o++;
 				continue;
 			}
+			run_l0 = 0;
 			if (L == 2 && b[o] == 0x0F && b[o + 1] == 0x05) {
 				static int w_said;
 

@@ -736,6 +736,11 @@ static void uml_nt_exc_first_latch(const void *rr, unsigned long long rip,
 	}
 }
 
+int uml_nt_exc_seen_p(void)
+{
+	return g_exc_first.latched != 0;
+}
+
 void uml_nt_exc_first_print(void)
 {
 	char b[320];
