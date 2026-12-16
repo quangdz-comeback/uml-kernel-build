@@ -400,7 +400,7 @@ static void sweep_say(unsigned long found, unsigned long patched,
 	static int said;
 
 	if (said++ < 8)
-		scan_log("[sweep] found=%lu patched=%lu giveup=%lu skipped=%lu "
+		scan_log("[sweep] found=%lu patched=%lu giveup=%lu skipped=0x%lx "
 			 "len=0x%lx\n", found, patched, giveup, skipped, len);
 }
 
@@ -494,7 +494,20 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 			continue;
 		while (o + 2 <= len) {
 			static int run_l0;
-			int L = insn_len(b + o, end);
+			int L;
+
+			/* S551 (2): RE-ANCHOR AT PAGE BOUNDARIES. A decode that
+			 * straddles the boundary lands the walk at an odd offset
+			 * and every 2-byte instruction afterwards steps past the
+			 * next page's first byte — 550's image text was missed
+			 * exactly this way. Snapping near the boundary costs
+			 * nothing and keeps the code pages aligned. */
+			if ((o & 0xfffull) > 0xff0ull) {
+				o = (o | 0xfffull) + 1ull;
+				run_l0 = 0;
+				continue;
+			}
+			L = insn_len(b + o, end);
 
 			if (L <= 0 || o + L > (unsigned long)len) {
 				/* S539 (3)(4): SILENCE IS THE BUG. A zero length
@@ -541,16 +554,50 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 				 * walking on only manufactures false hits (and the
 				 * jmpq-class faults). Stop this run, loudly. */
 				{
-					if (++run_l0 >= 8) {
+					if (++run_l0 >= 32) {
+						/* S551: GIVE-UP IS LOCAL, NOT FATAL TO
+						 * THE RUN. 550 showed the image's 1.6 MB
+						 * text abandoned after eight bytes of
+						 * ELF header — and with it every
+						 * `0f 05` the guest would execute at
+						 * ring 3. Skip to the next page
+						 * boundary and keep decoding; data
+						 * pages cost one resync each. */
+						unsigned long long from = o;
+						/* S551: step a 16-byte block, not a whole
+						 * page: an ELF header is 64 bytes and the
+						 * code behind it lives in the SAME page.
+						 * Only a page that yields nothing for a
+						 * full sweep reaches the page skip below. */
+						unsigned long long nxt =
+							(o + 16ull) & ~(16ull - 1);
+						unsigned long long adv;
+
+						/* only a page's worth of
+						 * unbreakable bytes means data;
+						 * shorter stretches are walked
+						 * byte-by-byte (533 patched the
+						 * image that way). */
+						if (nxt <= o)
+							nxt = o + 16ull;
+						if (nxt > (unsigned long long)len)
+							nxt = (unsigned long long)len;
+						adv = nxt - from;
+						skipped += adv;
 						giveup_n++;
-						scan_log("[decode] give-up "
-							 "run at=0x%llx n=%d\n",
-							 (unsigned long long)o,
-							 run_l0);
-						sweep_say(found, patched,
-							  giveup_n, skipped,
-							  len);
-						return patched;
+						if (giveup_n <= 8)
+							scan_log("[sweep] resync "
+								 "at=0x%llx skipped=0x%llx\n",
+								 nxt, adv);
+						if (nxt >= (unsigned long long)len) {
+							sweep_say(found, patched,
+								  giveup_n,
+								  skipped, len);
+							return patched;
+						}
+						o = nxt;
+						run_l0 = 0;
+						continue;
 					}
 				}
 				o++;

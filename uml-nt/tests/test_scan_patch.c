@@ -195,6 +195,37 @@ int main(void)
 		      n3 == 0 && vex[3] == 0x05);
 	}
 
+	/* 10 (S551): THE SWEEP MUST NOT ABANDON A RUN AT ITS ELF HEADER.
+	 * 550 measured giveup=1 on the image's 1.6 MB text run: eight
+	 * undecodable bytes of header and the whole file went unpatched, so
+	 * every 0f 05 in init stayed a real syscall. The resync is page-local. */
+	{
+		static unsigned char img[0x4000];
+		unsigned long n4;
+
+		{
+			unsigned i2;
+
+			/* 8+ bytes the decoder cannot bound: 0f ff is an
+			 * unknown 0F-map opcode (L=0), so the OLD give-up fires
+			 * here and abandons the whole run. */
+			for (i2 = 0; i2 < 0x40; i2 += 2) {
+				img[i2] = 0x0f;
+				img[i2 + 1] = 0xff;
+			}
+		}
+		/* code starts page-aligned, like a real image's text segment;
+		 * a data page sits between the two code pages */
+		img[0x1000] = 0x0f; img[0x1001] = 0x05;
+		memset(img + 0x2000, 0xff, 0x1000);	/* undecodable page */
+		img[0x3000] = 0x0f; img[0x3001] = 0x05;
+		n4 = uml_nt_patch_syscalls(img, sizeof(img), 0, mark);
+		check("syscall after an ELF header is patched (no fatal give-up)",
+		      n4 >= 1 && img[0x1001] == 0x0b);
+		check("syscall after a data page is patched (page-local resync)",
+		      img[0x3001] == 0x0b);
+	}
+
 	printf(fails ? "# FAIL\n" : "# all ok\n");
 	return fails != 0;
 }

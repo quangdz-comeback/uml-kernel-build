@@ -215,6 +215,8 @@ jobs:
           bash uml-nt/tests/test_prot_span_behaviour.sh
           # S550: found-vs-patched is a line, and init's ring is written.
           bash uml-nt/tests/test_sweep_counts_and_ring_site.sh
+          # S551: the sweep re-anchors at page boundaries and never abandons.
+          bash uml-nt/tests/test_sweep_page_anchor.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -358,6 +360,7 @@ jobs:
             uml-nt/tests/test_sc_tail_image_conn.sh \
             uml-nt/tests/test_prot_span_behaviour.sh \
             uml-nt/tests/test_sweep_counts_and_ring_site.sh \
+            uml-nt/tests/test_sweep_page_anchor.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
