@@ -230,6 +230,8 @@ jobs:
           bash uml-nt/tests/test_rotation_check_tool.sh
           # S557: the effective op never points into a dead frame.
           bash uml-nt/tests/test_plan_op_effective.sh
+          # S558: fetch.sh can carry a rotation candidate through the same pin path.
+          bash uml-nt/tests/test_fetch_rotation_versions.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -380,6 +382,7 @@ jobs:
             uml-nt/tests/test_sc_path_physmem.sh \
             uml-nt/tests/test_rotation_check_tool.sh \
             uml-nt/tests/test_plan_op_effective.sh \
+            uml-nt/tests/test_fetch_rotation_versions.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

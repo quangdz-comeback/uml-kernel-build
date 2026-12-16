@@ -28,18 +28,21 @@ readonly PIN_SHA256_DEFAULT="490a7aedf1b355c565d3a6c05333ccccb5da82064eca46b5904
 # Test hook only (tests/test_fetch.sh overrides it for fixture tarballs).
 PIN_SHA256="${UML_NT_PIN_SHA256:-$PIN_SHA256_DEFAULT}"
 
+# S558: the URL directory follows the major version (v6.x, v7.x, …) so the same
+# script can fetch a rotation candidate as well as the pin.
+readonly SERIES_DIR="v${LINUX_VERSION%%.*}.x"
 readonly TARBALL_URLS=(
-  "https://mirrors.edge.kernel.org/pub/linux/kernel/v6.x/${TARBALL}"
-  "https://www.kernel.org/pub/linux/kernel/v6.x/${TARBALL}"
+  "https://mirrors.edge.kernel.org/pub/linux/kernel/${SERIES_DIR}/${TARBALL}"
+  "https://www.kernel.org/pub/linux/kernel/${SERIES_DIR}/${TARBALL}"
 )
-readonly SHA256SUMS_URL="https://mirrors.edge.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc"
+readonly SHA256SUMS_URL="https://mirrors.edge.kernel.org/pub/linux/kernel/${SERIES_DIR}/sha256sums.asc"
 # S485: the mirror rotates releases out of its directory (and out of its sums
 # file) as the v6.x line moves on — 6.18.62's tarball is a 404 on the edge mirror
 # while the origin still serves it, and its hash is no longer listed there. The
 # origin's own list is the authority when the mirror has rotated; checking only
 # the mirror made the pin gate red for a reason that had nothing to do with the
 # pin.
-readonly SHA256SUMS_URL_ORIGIN="https://www.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc"
+readonly SHA256SUMS_URL_ORIGIN="https://www.kernel.org/pub/linux/kernel/${SERIES_DIR}/sha256sums.asc"
 # Per-file pin template (torvalds raw is 404 for sublevel tags — see header).
 readonly FILE_URL_TEMPLATE="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/{path}?h=v${LINUX_VERSION}"
 
@@ -71,8 +74,11 @@ verify_tree() { # <dir> — cheap content pin: Makefile version fields
     return 1
   fi
   fields="$(awk '/^(VERSION|PATCHLEVEL|SUBLEVEL) =/ {printf "%s ", $3}' "$dir/Makefile")"
-  if [[ "$fields" != "6 18 62 " ]]; then
-    err "Makefile version fields '$fields' != pinned 6 18 62"
+  # S558: compare against the version being fetched, not a literal.
+  local v="${LINUX_VERSION%%.*}" rest="${LINUX_VERSION#*.}"
+  local want="$v ${rest%%.*} ${rest#*.} "
+  if [[ "$fields" != "$want" ]]; then
+    err "Makefile version fields '$fields' != pinned $want"
     return 1
   fi
   if [[ ! -d "$dir/arch/um" ]]; then

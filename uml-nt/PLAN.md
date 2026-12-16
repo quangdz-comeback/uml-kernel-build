@@ -28,9 +28,29 @@ Kết quả phải đọc được như một câu: `summary clean=N already=M f
 
 | vai trò | nguồn | version | ngày đọc |
 |---|---|---|---|
-| stable hiện tại (6.18.y) | kernel.org `/pub/linux/kernel/v6.x/` (newest 6.18.y) | _điền_ | _điền_ |
-| LTS-next (7.2.x) | kernel.org + kiểm EOL trên kernel.org/releases | _điền_ | _điền_ |
-| stable mới (7.3.x) | kernel.org (hiện 7.3.9 tại 2026-12) | _điền_ | _điền_ |
+| stable hiện tại (6.18.y) | `https://www.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc` | **6.18.68** | 2026-12-16 |
+| LTS-next (7.2.x) | `https://www.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc` | **7.2.15** | 2026-12-16 |
+| stable mới (7.3.x) | `https://www.kernel.org/pub/linux/kernel/v7.x/sha256sums.asc` | **7.3.9** | 2026-12-16 |
+
+Pre-check kết quả (cùng ngày, `tools/rotation-check.sh`, cache
+`/home/exedev/work/rot-cache`):
+
+| version | clean | already | failed | verdict |
+|---|---|---|---|---|
+| **6.18.68** | 23 | 0 | 0 | **CLEAN — series apply 23/23** |
+| **7.3.9** | 20 | 0 | **3** | **NOT CLEAN** — xem REPORT 558b |
+
+Patch fail trên 7.3.9 (đo, **chưa sửa** theo D30):
+
+| patch | file | hunk |
+|---|---|---|
+| `0003-x86-um-Makefile-select-os-Windows-dir.patch` | `arch/x86/um/Makefile` | 1 (FAILED at 9) |
+| `0010-um-kernel-mem-brk-from-image-end.patch` | `arch/um/kernel/mem.c` | 1 (FAILED at 71) |
+| `0015-um-skas-mm-context-NT-conn-lifecycle.patch` | `arch/um/include/shared/skas/mm_id.h` | 1 (FAILED at 17) + 3 (FAILED at 109) |
+
+⇒ **M5.7 nên nhắm 6.18.68** (longterm, series sạch 23/23). 7.3.9 cần series tolerant
+(ladder `-C3/-C1/-C0/merge3`) cho 3 patch trên — làm ở round riêng, có test, không
+sửa overlay.
 
 > Không chép số vào docs như sự thật: số chỉ có giá trị kèm ngày và URL đã đọc.
 
