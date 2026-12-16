@@ -28,7 +28,9 @@ grep -q 'g_hp_fatal = 0;' "$P" || { echo "FAIL: the flag is not reset per probe"
 # ---- 3. cleanup: old decode block gone; lastprintk is raw ----
 [ "$(grep -c 'S538 (3): the INPUT BYTES' "$S")" = 0 ] \
 	|| { echo "FAIL: the old [decode] block still pollutes the counter"; exit 1; }
-grep -q 'uml_nt_crash_write(b, (unsigned int)m);.*S541' "$U" \
+grep -q 'uml_nt_raw_write(b, (unsigned int)m);.*S541' "$U" \
 	|| { echo "FAIL: [lastprintk] still re-feeds the ring"; exit 1; }
+grep -q 'static void uml_nt_raw_write' "$U" \
+	|| { echo "FAIL: no raw writer"; exit 1; }
 
 echo "host_ptr_report_only: presence is reported, only use is fatal; the log is clean"

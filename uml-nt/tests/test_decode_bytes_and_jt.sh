@@ -14,7 +14,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S="$HERE/../kernel/overlay/arch/um/os-Windows/skas/scan_patch.c"
 T="$HERE/test_scan_patch.c"
 
-grep -q '\[decode\] at=0x%llx off=0x%llx' "$S" || { echo "FAIL: no [decode]"; exit 1; }
+# S541 removed the counter's block; the patcher's one-line form is the survivor
+grep -q '\[decode\] L=%d at=0x%llx' "$S" || { echo "FAIL: no [decode]"; exit 1; }
 grep -q 'bytes16=' "$S" || { echo "FAIL: [decode] does not print bytes"; exit 1; }
 grep -q '\[jt\] idx=%d len=3 base=map refuse=1' "$S" \
 	|| { echo "FAIL: no [jt] refusal for the VEX map"; exit 1; }
