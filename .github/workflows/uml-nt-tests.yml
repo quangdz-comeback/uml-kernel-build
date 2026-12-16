@@ -174,6 +174,9 @@ jobs:
           # S532: the fault's code/address/registers, the viewprot bisect lever,
           # and the kernel-image label.
           bash uml-nt/tests/test_death_fault.sh
+          # S534: the dump ring is capped at 8 per life, and a broken stdin
+          # pipe parks the console instead of killing it.
+          bash uml-nt/tests/test_dump_cap_and_con_park.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -300,6 +303,7 @@ jobs:
             uml-nt/tests/test_view_prot.sh \
             uml-nt/tests/test_early_death.sh \
             uml-nt/tests/test_death_fault.sh \
+            uml-nt/tests/test_dump_cap_and_con_park.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

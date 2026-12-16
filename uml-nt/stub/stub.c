@@ -1828,6 +1828,15 @@ have_ms:
 		HANDLE f;
 		char tmp[MAX_PATH];
 
+		/* S534 (2): THE RING HAS A FLOOR. With UML_NT_DUMP_MS=200 the
+		 * watchdog wrote 738 dumps in one life (533's tail) — the
+		 * snapshots are for reading a death nearby, not for filling a
+		 * disk. Eight per life, then one line and silence. */
+		if (n >= 8) {
+			fprintf(stderr, "[dump] ring full, stopping (n=%u)\n", n);
+			fflush(stderr);
+			return 0;
+		}
 		Sleep(ms);
 		GetTempPathA(sizeof(tmp), tmp);
 		_snprintf(path, sizeof(path) - 1, "%sstub-loop-%lu-%u.dmp",

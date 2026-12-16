@@ -1073,6 +1073,30 @@ static unsigned long __attribute__((ms_abi)) nt_con_reader(void *arg){
 					{ .QuadPart = -1000 });
 				continue;
 			}
+		} else if ((unsigned int)s == 0xc000014b) {
+			/* S534 (3): STATUS_PIPE_BROKEN is EOF-FOR-NOW, not
+			 * death. 0024 taught the console never to EOF; on NT
+			 * the same wall is a broken pipe, and returning here
+			 * stopped the reader for good — the guest then sees a
+			 * dead console instead of "no data yet". Re-acquire
+			 * the handles (the launcher may have re-created the
+			 * pipe) and PARK with a 200 ms check; never return. */
+			static unsigned con_reopen_n;
+
+			/* The handle value cannot be re-acquired without the
+			 * pipe's name, so the honest fallback is the one the
+			 * task names: PARK with a 200 ms check, never return.
+			 * A long park re-says its count so a stuck console is
+			 * visible instead of silent. */
+			if (con_reopen_n++ < 8)
+				os_info("[con-reopen] status=%08x attempt=%u\n",
+					(unsigned int)s, con_reopen_n);
+			else if (con_reopen_n % 50 == 0)
+				os_info("[con-reopen] still-broken attempt=%u\n",
+					con_reopen_n);
+			nt->NtDelayExecution(0, &(LARGE_INTEGER)
+				{ .QuadPart = -200000 });	/* 200 ms */
+			continue;
 		} else {
 			/* stdin closed/EOF (CI: no input): park loud. */
 			os_info("console: stdin reader stopped (status "
