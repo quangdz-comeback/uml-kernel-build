@@ -15,7 +15,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 C="$HERE/../kernel/overlay/arch/um/os-Windows/skas/stub_ctl.c"
 
 grep -q 'static struct uml_nt_stub_conn \*g_img_conn' "$C" || { echo "FAIL: no image conn"; exit 1; }
-grep -q 'if (op->off == 0x19c0000ull && g_img_conn == NULL)' "$C" \
+# 549 replaced the hardcoded run with cmd==4 + a mapped VA in the image range
+grep -q 'g_img_conn == NULL && c->d->cmd == 4' "$C" \
 	|| { echo "FAIL: the image conn is not captured at its MAP"; exit 1; }
 grep -q '\[sc-tail\] image-conn pid=%lu' "$C" || { echo "FAIL: no image-conn tail"; exit 1; }
 
