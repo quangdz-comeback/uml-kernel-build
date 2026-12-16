@@ -80,8 +80,10 @@ void uml_nt_xcwr_at_death(unsigned long long death_va);
 int uml_nt_xw_on(void);
 int uml_nt_fmap_prot_for(int pid, unsigned long long off);
 /* S547: the prot of a whole run = union of every PT_LOAD it covers. */
+/* D31: *partial is set when the run is not fully described by segments; the
+ * function then returns 0 and the caller keeps its own prot. */
 int uml_nt_fmap_prot_for_run(int pid, unsigned long long va,
-			     unsigned long long len);
+			     unsigned long long len, int *partial);
 int uml_nt_fmap_off_of(int pid, unsigned long long va, unsigned long long *foff);
 int uml_nt_fmap_seg_at(int pid, int i, unsigned long long *off,
 		       unsigned long long *end, int *x, int *w);

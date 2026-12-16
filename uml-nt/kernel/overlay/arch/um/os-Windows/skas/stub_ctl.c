@@ -2484,8 +2484,23 @@ static unsigned uml_nt_view_prot(struct uml_nt_stub_conn *c,
 	}
 	if (!uml_nt_fmap_off_of((int)c->pid, va, &foff))
 		return want;
-	/* S547: the UNION over the whole run, not one offset's answer. */
-	pf = uml_nt_fmap_prot_for_run((int)c->pid, va, len);
+	/* S547: the UNION over the whole run, not one offset's answer.
+	 * D31: and only when the segments FULLY describe the run — a partial span
+	 * answers 0 so this caller's own prot stands (a narrower answer for the
+	 * tail is exactly the loop b678594's class produces). */
+	{
+		int partial = 0;
+
+		pf = uml_nt_fmap_prot_for_run((int)c->pid, va, len, &partial);
+		if (partial) {
+			static int pt_said;
+
+			if (pt_said++ < 8)
+				os_info("[view-prot] partial=1 va=0x%llx "
+					"len=0x%llx why=tail-uncovered keep=0x%x\n",
+					va, len, want);
+		}
+	}
 	if (pf == 0)
 		return want;
 	if (g_view_prot_n++ < 32)

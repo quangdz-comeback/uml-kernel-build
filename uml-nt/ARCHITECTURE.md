@@ -486,3 +486,26 @@ chỉ được ROTATE bằng chứng, không bằng ý định.
 - **CẤM:** sửa overlay để patch khỏi fail; promote base khi series chưa 23/23;
   hardcode version trong docs — số version phải LẤY TỪ NGUỒN (kernel.org stable
   hiện tại, LTS-next series, stable mới nhất) và ghi kèm ngày đọc.
+
+## D31 (2026-12-16, partial-span protection — the ruling; S562)
+`uml_nt_elfpt_prot_for_span()` **chỉ được phát ngôn cho một span mà nó PHỦ TRỌN**.
+
+- Định nghĩa "phủ": với **mọi trang 4K đã căn** của `[off, off+len)`, phải có một segment
+  giao trang đó; **hoặc** trang đó nằm trong `[bss_from, bss_to)` của một segment (bss tail
+  là *được phủ và W*).
+- Nếu span **KHÔNG phủ trọn**: hàm trả **0** ("no record") và set `*partial = 1`; caller
+  (`uml_nt_view_prot`) **giữ prot của caller** cho run đó. Không bao giờ trả "hợp của phần
+  được phủ" cho toàn run: prot hẹp hơn cho phần đuôi khiến write-repair hỏi lại, nhận lại
+  cùng câu trả lời hẹp, và lặp — **cùng lớp b678594, chỉ khác là partial**.
+- **CẤM** trả `0x40` (RWX) như một câu trả lời hằng: nó xoá mất phân biệt "no record" vs
+  "ta biết là RX" mà b678594 đã thiết lập.
+- Cơ chế đã chọn: **(a)+(b)** — coverage theo trang, bss tail tính là covered-and-W; partial
+  ⇒ 0 + cờ. Không tách run ở tầng plan trong round này (model + caller, host-testable).
+- Bằng chứng số: LOAD thật của `libsystemd-shared-252` (page-aligned) — mỗi **segment end**
+  sinh một run 64K có đuôi không thuộc LOAD nào; ví dụ `seg3 RW [0x313000,0x332000)` cho run
+  `[0x330000,0x340000)`: trước D31 trả `0x04` cho cả run (đuôi `[0x332000,0x340000)` sai),
+  sau D31 trả `0` + `partial=1` ⇒ caller giữ prot.
+- Witness: `[view-prot] partial=1 va=… len=… why=tail-uncovered keep=…` (cap 8). Run phủ trọn
+  thì log như cũ (`run=… applied=…`), và `union-xw=1` chỉ còn nghĩa "phủ trọn nhưng X+W".
+- Test: `tests/test_prot_span_behaviour.c` — bốn straddle case thật + case K31
+  (`[0x332000,0x333000)` ⇒ 0) + assertion "đuôi không bị thu hẹp" (loop-prevention).

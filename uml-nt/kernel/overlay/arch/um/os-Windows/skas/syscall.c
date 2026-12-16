@@ -2446,19 +2446,25 @@ int uml_nt_fmap_prot_for(int pid, unsigned long long off)
  *      [view-prot] union-xw=1 why=cannot-split
  * What must never happen again is text at 0x2.
  */
-int uml_nt_fmap_prot_for_run(int pid, unsigned long long va, unsigned long long len)
+int uml_nt_fmap_prot_for_run(int pid, unsigned long long va,
+			     unsigned long long len, int *partial)
 {
 	struct uml_nt_fmap *m = fmap_for_pid(pid, va);
 	unsigned long long off;
 	int pr;
 
+	if (partial != 0)
+		*partial = 0;
 	if (m == NULL || m->nseg <= 0)
 		return 0;
 	off = m->file_off + (va - m->start);
-	/* S549: the union lives in the model (host-testable), so a green test
-	 * means the behaviour, not the shape. */
-	pr = uml_nt_elfpt_prot_for_span(
-		(const struct uml_nt_elfpt_seg *)m->seg, m->nseg, off, len);
+	/* S549/D31: the union lives in the model (host-testable), so a green test
+	 * means the behaviour, not the shape. A PARTIAL span answers 0 with the
+	 * flag set: the caller keeps its own prot rather than receiving the
+	 * covered part's (narrower) answer for the whole run. */
+	pr = uml_nt_elfpt_prot_for_span_ex(
+		(const struct uml_nt_elfpt_seg *)m->seg, m->nseg, off, len,
+		partial);
 	if (pr == 0x40 && len != 0) {
 		static int ux_said;
 

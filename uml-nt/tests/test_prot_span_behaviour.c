@@ -1,16 +1,16 @@
-/* S549: the union's BEHAVIOUR, not its shape.
+/* S549 + D31: the union's BEHAVIOUR, and the partial-span ruling.
  *
- * 547's test asserted a function existed and a branch was present; the function
- * then asked every segment about the span's FIRST byte and answered 0x02 for a
- * run that also covers text (548: wanted=0x20 applied=0x2, init could not run).
- * These cases call the model directly.
+ * S549 (kept): the union wins over a single offset's answer.
+ * D31 (S562): the model may only speak for a span it FULLY covers. A run whose
+ * tail no LOAD segment describes must get 0 ("no record") with *partial set, so
+ * the caller keeps its own prot — never the covered part's narrower prot, which
+ * re-asks the write repair forever (b678594's class, partial).
  *
- *   seg [0,0x1000)    R
- *   seg [0x1000,0x2000) RX
- *   run [0,0x2000)    -> 0x20   (text anywhere in the run wins)
- *   run [0x1000,0x2000)-> 0x20
- *   run [0,0x1000)    -> 0x02   (rodata stays read-only)
- *   plus: X and W in one span -> 0x40 (cannot split)
+ * The straddle cases are libsystemd-shared-252's real LOADs, page-aligned:
+ *   seg0 R  [0x0,0x6b000)
+ *   seg1 RX [0x6b000,0x252000)
+ *   seg2 R  [0x252000,0x314000)
+ *   seg3 RW [0x313000,0x332000)
  */
 #include <stdio.h>
 #include <string.h>
@@ -28,10 +28,24 @@ static void chk(const char *what, int got, int want)
 	}
 }
 
+static void chkp(const char *what, int got, int want, int gotp, int wantp)
+{
+	if (got != want || gotp != wantp) {
+		printf("FAIL %s: got 0x%x partial=%d want 0x%x partial=%d\n",
+		       what, got, gotp, want, wantp);
+		fails++;
+	} else {
+		printf("ok   %s: 0x%x partial=%d\n", what, got, gotp);
+	}
+}
+
 int main(void)
 {
 	struct uml_nt_elfpt_seg s[3];
+	struct uml_nt_elfpt_seg lib[4];
+	int partial;
 
+	/* --- S549's cases (still true: a fully covered span unions) --- */
 	memset(s, 0, sizeof(s));
 	s[0].off = 0;      s[0].end = 0x1000;  s[0].x = 0; s[0].w = 0;
 	s[1].off = 0x1000; s[1].end = 0x2000;  s[1].x = 1; s[1].w = 0;
@@ -40,13 +54,69 @@ int main(void)
 	chk("run inside text",     uml_nt_elfpt_prot_for_span(s, 2, 0x1000, 0x1000), 0x20);
 	chk("run inside rodata",   uml_nt_elfpt_prot_for_span(s, 2, 0, 0x1000), 0x02);
 
-	/* X and W in one span: cannot split, so RWX and say so */
 	s[2].off = 0x2000; s[2].end = 0x3000; s[2].x = 0; s[2].w = 1;
 	chk("run with text+writable", uml_nt_elfpt_prot_for_span(s, 3, 0, 0x3000), 0x40);
 
-	/* the bss tail is RW even when the file part is R */
+	/* the bss tail is RW even when the file part is R, and counts as covered */
 	s[0].bss_from = 0x800; s[0].bss_to = 0x1000;
 	chk("run with a bss tail", uml_nt_elfpt_prot_for_span(s, 1, 0, 0x1000), 0x04);
+
+	/* --- D31: the four real straddle cases --- */
+	memset(lib, 0, sizeof(lib));
+	lib[0].off = 0x0;      lib[0].end = 0x6b000;  lib[0].x = 0; lib[0].w = 0;
+	lib[1].off = 0x6b000;  lib[1].end = 0x252000; lib[1].x = 1; lib[1].w = 0;
+	lib[2].off = 0x252000; lib[2].end = 0x314000; lib[2].x = 0; lib[2].w = 0;
+	lib[3].off = 0x313000; lib[3].end = 0x332000; lib[3].x = 0; lib[3].w = 1;
+
+	partial = -1;
+	chkp("straddle 1 [0x60000,0x70000) R+text",
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x60000, 0x10000, &partial),
+	     0x20, partial, 0);
+	partial = -1;
+	chkp("straddle 2 [0x250000,0x260000) text+R",
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x250000, 0x10000, &partial),
+	     0x20, partial, 0);
+	partial = -1;
+	chkp("straddle 3 [0x310000,0x320000) R+RW",
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x310000, 0x10000, &partial),
+	     0x04, partial, 0);
+
+	/* THE RULING: the tail [0x332000,0x340000) belongs to no segment, so the
+	 * model must not answer for the run at all. */
+	partial = -1;
+	chkp("straddle 4 [0x330000,0x340000) PARTIAL gets no record",
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x330000, 0x10000, &partial),
+	     0, partial, 1);
+
+	/* K31's case must stay 0: a fully uncovered span has no record. */
+	partial = -1;
+	chkp("uncovered [0x332000,0x333000) stays no-record",
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x332000, 0x1000, &partial),
+	     0, partial, 1);
+
+	/* THE LOOP-PREVENTION ASSERTION: the partial run must not be handed the
+	 * covered part's 0x04 — that answer is what a write repair would re-read
+	 * forever. */
+	partial = -1;
+	{
+		int got = uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x330000,
+							0x10000, &partial);
+
+		if (got == 0x04 || got == 0x40) {
+			printf("FAIL tail was narrowed to 0x%x (a repair would "
+			       "re-ask forever)\n", got);
+			fails++;
+		} else {
+			printf("ok   tail is not narrowed to the covered "
+			       "union (got 0x%x partial=%d)\n", got, partial);
+		}
+	}
+
+	/* a run that ENDS exactly at the last segment's end is fully covered */
+	partial = -1;
+	chkp("run ending at the segment end is covered",
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x330000, 0x2000, &partial),
+	     0x04, partial, 0);
 
 	printf(fails ? "# FAIL\n" : "# all ok\n");
 	return fails != 0;

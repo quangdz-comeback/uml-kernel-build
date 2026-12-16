@@ -213,6 +213,8 @@ jobs:
           bash uml-nt/tests/test_sc_tail_image_conn.sh
           # S549: the span union by BEHAVIOUR (R+text run -> RX, never R-only).
           bash uml-nt/tests/test_prot_span_behaviour.sh
+          # S562/D31: a partial span gets no record, not a narrower prot.
+          bash uml-nt/tests/test_partial_span_d31.sh
           # S550: found-vs-patched is a line, and init's ring is written.
           bash uml-nt/tests/test_sweep_counts_and_ring_site.sh
           # S551: the sweep re-anchors at page boundaries and never abandons.
@@ -383,6 +385,7 @@ jobs:
             uml-nt/tests/test_prot_run_union.sh \
             uml-nt/tests/test_sc_tail_image_conn.sh \
             uml-nt/tests/test_prot_span_behaviour.sh \
+            uml-nt/tests/test_partial_span_d31.sh \
             uml-nt/tests/test_sweep_counts_and_ring_site.sh \
             uml-nt/tests/test_sweep_page_anchor.sh \
             uml-nt/tests/test_sc_write_bytes.sh \

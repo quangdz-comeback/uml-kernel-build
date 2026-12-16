@@ -19,7 +19,7 @@ H="$HERE/../kernel/overlay/arch/um/os-Windows/internal.h"
 grep -q 'int uml_nt_fmap_prot_for_run' "$Y" || { echo "FAIL: no run-union function"; exit 1; }
 grep -q 'int uml_nt_fmap_prot_for_run' "$H" || { echo "FAIL: not declared"; exit 1; }
 # the union is used by [view-prot]
-grep -q 'pf = uml_nt_fmap_prot_for_run((int)c->pid, va, len);' "$C" \
+grep -q 'pf = uml_nt_fmap_prot_for_run((int)c->pid, va, len, &partial);' "$C" \
 	|| { echo "FAIL: [view-prot] still asks one offset"; exit 1; }
 # RX wins over R, RWX wins when X and W mix, and says so
 # S549: the union is a model function (host-tested); X must force RX there

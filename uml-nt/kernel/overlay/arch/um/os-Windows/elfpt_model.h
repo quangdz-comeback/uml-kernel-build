@@ -165,15 +165,66 @@ static inline int uml_nt_elfpt_prot_from_segments(
  *   X and W in one span -> 0x40 (cannot split: one VirtualProtect per run)
  *   pure R              -> 0x02
  */
-static inline int uml_nt_elfpt_prot_for_span(
+/* D31 (2026-12-16, Shelley's ruling): THE MODEL MAY ONLY SPEAK FOR A SPAN IT
+ * FULLY COVERS.
+ *
+ * Before this, the union was computed over whatever segments happened to
+ * intersect the span and the answer was applied to the WHOLE run. Every segment
+ * end therefore produced a 64K run whose tail no LOAD segment describes, and the
+ * tail still received the covered part's protection — e.g. libsystemd-shared's
+ * last RW segment [0x313000,0x332000) gives run [0x330000,0x340000) the answer
+ * 0x04 for pages [0x332000,0x340000) that belong to no segment. A guest write
+ * there faults, the repair re-asks, gets 0x04 again, and loops: the same class
+ * as b678594, only partial.
+ *
+ * Coverage is per page-aligned 4K page of [off, off+len): a page is covered when
+ * some segment's FILE span overlaps it, or when it lies inside that segment's
+ * [bss_from,bss_to) range (a bss tail is covered — and writable). If any page is
+ * uncovered the model returns 0 ("no record") and sets *partial, so the caller
+ * keeps its own prot for that run instead of receiving a narrower one. The
+ * constant 0x40 answer is explicitly NOT allowed: it would hide the difference
+ * between "no record" and "we know it is RWX", which is what b678594 established.
+ */
+#define UML_NT_ELFPT_PAGE 0x1000ull
+
+static inline int uml_nt_elfpt_page_covered(
+	const struct uml_nt_elfpt_seg *r, int n, unsigned long long p)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		if (r[i].end <= r[i].off)
+			continue;
+		if (r[i].end > p && r[i].off < p + UML_NT_ELFPT_PAGE)
+			return 1;	/* the file part covers this page */
+		if (r[i].bss_to > r[i].bss_from &&
+		    r[i].bss_to > p && r[i].bss_from < p + UML_NT_ELFPT_PAGE)
+			return 1;	/* a bss tail is covered (and W) */
+	}
+	return 0;
+}
+
+static inline int uml_nt_elfpt_prot_for_span_ex(
 	const struct uml_nt_elfpt_seg *r, int n,
-	unsigned long long off, unsigned long long len)
+	unsigned long long off, unsigned long long len, int *partial)
 {
 	unsigned long long lo = off, hi = off + len;
+	unsigned long long p;
 	int i, has_x = 0, has_w = 0;
 
+	if (partial != 0)
+		*partial = 0;
 	if (len == 0)
 		return uml_nt_elfpt_prot_from_segments(r, n, off);
+	/* D31: every page the span touches must be described by a segment. */
+	for (p = off & ~(UML_NT_ELFPT_PAGE - 1); p < hi;
+	     p += UML_NT_ELFPT_PAGE) {
+		if (!uml_nt_elfpt_page_covered(r, n, p)) {
+			if (partial != 0)
+				*partial = 1;
+			return 0;
+		}
+	}
 	for (i = 0; i < n; i++) {
 		if (r[i].end <= r[i].off)
 			continue;
@@ -197,6 +248,16 @@ static inline int uml_nt_elfpt_prot_for_span(
 	if (has_w)
 		return 0x04;
 	return 0x02;
+}
+
+/* The original entry point: fully-covered spans get the union, a partial span
+ * answers 0 (the caller keeps its prot). Callers that want to say "partial" in
+ * the log use the _ex form. */
+static inline int uml_nt_elfpt_prot_for_span(
+	const struct uml_nt_elfpt_seg *r, int n,
+	unsigned long long off, unsigned long long len)
+{
+	return uml_nt_elfpt_prot_for_span_ex(r, n, off, len, 0);
 }
 
 
