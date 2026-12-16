@@ -220,6 +220,8 @@ jobs:
           # S552: each ring entry names its pid, and init's writes are readable.
           bash uml-nt/tests/test_sc_write_bytes.sh
           bash uml-nt/tests/test_sc_ring_nr_kept.sh
+          # S553: uml_nt_stub= boots Debian; only uml_nt_stubtest= arms the probe.
+          bash uml-nt/tests/test_stubtest_gate.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -365,6 +367,7 @@ jobs:
             uml-nt/tests/test_sweep_counts_and_ring_site.sh \
             uml-nt/tests/test_sweep_page_anchor.sh \
             uml-nt/tests/test_sc_write_bytes.sh \
+            uml-nt/tests/test_stubtest_gate.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \

@@ -2345,6 +2345,11 @@ void uml_nt_flatwr_report(struct uml_nt_stub_conn *c)
 
 static char stub_path[512];
 static int have_stub_path;
+/* S553: the PROBE THREAD is armed by uml_nt_stubtest= only. 552's [sc-write]
+ * showed the M5.5 boots running the probe blob (hi / FAULT1-OK / FAULT2-OK /
+ * GUARD0-OK / PARENT-RESUMED, fork, exit 0): Debian init was never reached,
+ * because this gate keyed on have_stub_path — which uml_nt_stub= also sets. */
+static int have_stubtest;
 
 static int __init uml_nt_stub_param_setup(char *str, int *add)
 {
@@ -2378,6 +2383,7 @@ static int __init uml_nt_stubtest_setup(char *str, int *add)
 	 * shared setup consumes the param (add = 0: never leaks into
 	 * the guest-visible cmdline). */
 	uml_nt_stub_param_setup(str, add);
+	have_stubtest = 1;	/* S553: only THIS param arms the probe */
 	return 0;
 }
 __uml_setup("uml_nt_stubtest=", uml_nt_stubtest_setup,
@@ -16540,7 +16546,7 @@ static int __init uml_nt_stubtest_init(void)
 	ULONG tid;
 	HANDLE th;
 
-	if (!have_stub_path)
+	if (!have_stubtest)	/* S553: not have_stub_path — see above */
 		return 0;
 	/* 32MB: CreateProcessA (wine builtin + native kernel32 loader
 	 * work) burned ~2MB — the UML boot stack (16KB) died natively
