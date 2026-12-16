@@ -193,8 +193,14 @@ static int insn_len(const u8_scan *p, const u8_scan *end)
 		if (p + 2 > end)
 			return 0;
 		map = p[0] & 0x1F;
-		if (map < 1 || map > 3)
+		if (map < 1 || map > 3) {
+			static int jt_said;
+
+			if (jt_said++ < 8)
+				scan_log("[jt] idx=%d len=3 base=map refuse=1 "
+					 "foreign-table=0\n", map);
 			return 0;
+		}
 		return map_len(s, p + 2, end, map);
 	}
 	/* EVEX: 62 P0 P1 P2, map in P0's low bits (disp8*N keeps the
@@ -205,8 +211,14 @@ static int insn_len(const u8_scan *p, const u8_scan *end)
 		if (p + 3 > end)
 			return 0;
 		map = p[0] & 0x07;
-		if (map < 1 || map > 3)
+		if (map < 1 || map > 3) {
+			static int jt_said2;
+
+			if (jt_said2++ < 8)
+				scan_log("[jt] idx=%d len=3 base=evex refuse=1 "
+					 "foreign-table=0\n", map);
 			return 0;
+		}
 		return map_len(s, p + 3, end, map);
 	}
 
@@ -462,6 +474,27 @@ unsigned long uml_nt_patch_syscalls(void *buf, unsigned long len,
 			continue;
 		while (o + 2 <= len) {
 			int L = insn_len(b + o, end);
+
+			/* S538 (3): the INPUT BYTES at the decode pointer, so a
+			 * boundary error is visible as bytes instead of inferred
+			 * from a fault. [jt] holds the index the decoder derives
+			 * from them; when it is out of range this is the evidence. */
+			{
+				static int d_said;
+
+				if (d_said++ < 32) {
+					unsigned k, nb = len - o < 16 ?
+							 (unsigned)(len - o) : 16;
+
+					scan_log("[decode] at=0x%llx off=0x%llx "
+						 "L=%d bytes16=",
+						 (unsigned long long)o,
+						 (unsigned long long)o, L);
+					for (k = 0; k < nb; k++)
+						scan_log("%02x", b[o + k]);
+					scan_log("\n");
+				}
+			}
 
 			if (L <= 0 || o + L > (unsigned long)len) {
 				o++;

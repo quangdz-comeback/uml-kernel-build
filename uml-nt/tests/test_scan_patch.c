@@ -182,6 +182,19 @@ int main(void)
 	check("NULL buffer is refused, not read",
 	      uml_nt_patch_syscalls(NULL, 64, 0, mark) == 0);
 
+	/* 9 (S538): an out-of-range VEX/EVEX map index is REFUSED, not
+	 * followed: [jt] prints and the decoder returns 0. Forced values
+	 * 0 (invalid) and 4..31 (out of the 1..3 table) must not read. */
+	{
+		unsigned char vex[8] = { 0xC5, 0x07, 0x0f, 0x05, 0, 0, 0, 0 };
+		unsigned long n3;
+
+		vex[1] = 0x00;            /* map = 0 -> out of range */
+		n3 = uml_nt_patch_syscalls(vex, 8, 0, mark);
+		check("vex map 0 refused (no patch, no read)",
+		      n3 == 0 && vex[3] == 0x05);
+	}
+
 	printf(fails ? "# FAIL\n" : "# all ok\n");
 	return fails != 0;
 }

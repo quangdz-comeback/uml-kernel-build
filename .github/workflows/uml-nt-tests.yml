@@ -185,6 +185,9 @@ jobs:
           # S537: the D20 sweep can be switched off in one bit, and every
           # patch names its VA.
           bash uml-nt/tests/test_sweep_lever.sh
+          # S538: the decode input is printed as bytes, and an out-of-range
+          # jump-table index is refused.
+          bash uml-nt/tests/test_decode_bytes_and_jt.sh
           bash uml-nt/tests/test_flush_at_arm.sh
           # S485: the POC answer channel — S458's snapshot made fork/wait4
           # answer with the PREVIOUS syscall's value (the M3.7 probe exit 34).
@@ -315,6 +318,7 @@ jobs:
             uml-nt/tests/test_view_prot_skip_kernel.sh \
             uml-nt/tests/test_scan_in.sh \
             uml-nt/tests/test_sweep_lever.sh \
+            uml-nt/tests/test_decode_bytes_and_jt.sh \
             uml-nt/tests/test_flush_at_arm.sh \
             uml-nt/tests/test_poc_answer.sh \
             uml-nt/tests/test_tty_ioctl.sh uml-nt/tests/test_scring.sh \
