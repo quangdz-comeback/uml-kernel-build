@@ -6710,6 +6710,8 @@ out:
 		 * login activity". Remember it while it is true. */
 		c->life_dump = 1;
 
+		c->sc_ring[slot].nr = nr;		/* S553: restored — 552
+							 * clobbered this line */
 		c->sc_ring[slot].pid = (int)c->pid;	/* S552: whose syscall */
 		c->sc_ring[slot].a0 = a[0];
 		c->sc_ring[slot].a1 = a[1];
