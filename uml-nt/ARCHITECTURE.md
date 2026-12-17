@@ -542,3 +542,32 @@ có compiler phát hiện). Cùng họ với "instrument im lặng là bug" (S56
 một victim-class (D22/D25 family), không bị lờ đi.
 
 **CẤM:** tuyên bố M5.5b xong khi mới có M5.5b-1; hay nới closure-rule để green (goalpost).
+
+## D33 (2026-12-16/17, closure rule mù với death-loop; S564)
+Referee `49886015210` và `49892179473` từng được gọi là "green x2" cho M5.5b-1. Đọc artifact:
+`LOGIN-OK` có thật, boot thật (getty/PAM/login/bash chạy), **nhưng sau marker** init (pid 6480/6580)
+chết **9.334 / 10.588 lần** tại **cùng một rip** (`60e93a91/96`, byte ở đó là **chuỗi ASCII**
+`buf\0grou`), ~7,5 lần/giây, **không một syscall guest nào** giữa các lần chết, tới khi
+`bounded-run` giết run ở 1500 s — 2,4M dòng artifact mỗi run.
+
+Closure rule cũ chỉ grep `Caught <|Freezing|KERNEL NATIVE FAULT`; `died silently`,
+`SYSCALL-MISCLASS`, `userspace-tmo` và **`[shape] stall=1`** không nằm trong danh sách ⇒ gate nói OK
+trên một boot đã chết lặp. Một instrument (`[shape] stall=1`) **đã đo đúng cái sai và không ai đọc**
+vì nó là nhãn, không phải gate.
+
+**Quyết (áp ngay):**
+1. Closure rule = **một công cụ** `tools/closure_rule.sh` (workflow gọi nó, không viết lại grep):
+   đòi **`^LOGIN-OK` anchored**, **rỗng** danh sách chết sau marker (`Caught <|Freezing|
+   KERNEL NATIVE FAULT|died silently|SYSCALL-MISCLASS|userspace-tmo|[death-loop]`), và **`[shape]`
+   phải có `stall=0` AND `fault=0`**.
+2. **`stall=1` là gate**, không phải nhãn.
+3. **Death-loop early stop**: cùng pid chết **64** lần ⇒ in `[death-loop] pid=… n=… rip=…` và
+   **dừng boot** (`os_dump_core`), thay vì đốt 1500 s + 2,4M dòng. Một instrument không được phép
+   lặp vô nghĩa hàng nghìn lần.
+4. **M5.5b-1 KHÔNG đóng** trên hai run đó. Root cause của "init nhảy vào buffer chữ" vẫn mở
+   (`rip=0x60e93a91/96` trong VMA `[0x60dc0000,0x60f80000)` prot=0x20, `run_off=0x1a00000`,
+   `rax=0x38` = nr 56 clone, `args[0]=0x1200011`): mẫu "một con trỏ bị ghi đè bằng dữ liệu chữ";
+   tìm ai ghi vào `0x60e93a9x` (`[replay-guard] SKIP-*`, `[cowrace]`, `[cowwatch]`).
+
+**CẤM:** nới closure rule để green; coi `[shape] stall=1` là "chấp nhận được"; đóng milestone trên
+một run có death-loop dù marker có mặt.

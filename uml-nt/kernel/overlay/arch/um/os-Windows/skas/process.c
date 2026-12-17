@@ -1066,6 +1066,47 @@ extern unsigned long raw_copy_to_user(void *to, const void *from,
  *               call. Nothing is lost, and a default-STOP signal can stop the
  *               task BEFORE the syscall enters — which is exactly what the
  *               login chain needs. */
+/* D33.5 (S564): A DEATH LOOP IS NOT A RESULT. Referees 49886015210 /
+ * 49892179473 had the same pid die 9,334 / 10,588 times at the same rip — about
+ * 7.5 deaths per second for 1417 s, with not one guest syscall between them —
+ * until the 1500 s bound killed the run. That burned 2.4M log lines and half an
+ * hour per referee and taught nobody anything after the first ten deaths.
+ * Sixty-four is plenty to see the pattern; then the run stops and says why. */
+#define UML_NT_DEATH_LOOP_MAX 64
+
+static struct { int pid; unsigned n; } g_death_loop[8];
+
+static void uml_nt_death_loop_note(int pid, unsigned long long rip, int cmd)
+{
+	int i, slot = -1;
+
+	for (i = 0; i < 8; i++) {
+		if (g_death_loop[i].pid == pid) {
+			slot = i;
+			break;
+		}
+		if (slot < 0 && g_death_loop[i].pid == 0)
+			slot = i;
+	}
+	if (slot < 0)
+		slot = 0;
+	g_death_loop[slot].pid = pid;
+	g_death_loop[slot].n++;
+	if (g_death_loop[slot].n == 64 ||
+	    (g_death_loop[slot].n & 511u) == 0)
+		os_info("[death-loop] pid=%d n=%u rip=0x%llx cmd=%d%s\n",
+			pid, g_death_loop[slot].n, rip, cmd,
+			g_death_loop[slot].n >= UML_NT_DEATH_LOOP_MAX ?
+			" — stopping the boot (this is a loop, not a result)" :
+			" (still counting)");
+	if (g_death_loop[slot].n >= UML_NT_DEATH_LOOP_MAX) {
+		os_info("[death-loop] pid=%d died %u times at rip=0x%llx; the run "
+			"stops here instead of burning the bound\n",
+			pid, g_death_loop[slot].n, rip);
+		os_dump_core();
+	}
+}
+
 static int signal_check_common(struct uml_nt_stub_conn *c, int served)
 {
 	struct uml_pt_regs *regs = c->owner_regs;
@@ -1874,6 +1915,9 @@ void userspace(struct uml_pt_regs *regs)
 					uml_nt_death_exit_check(c);
 					uml_nt_death_scan_exec(c);
 					uml_nt_death_tomb(c);
+					uml_nt_death_loop_note((int)mm_id->pid,
+							       c->d->regs.rip,
+							       (int)c->d->cmd);
 					os_info("userspace: stub pid %d "
 						"died silently (%lu from "
 						"GetExitCodeProcess) — last "
