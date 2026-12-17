@@ -28,6 +28,17 @@ static void chk(const char *what, int got, int want)
 	}
 }
 
+/* S563: the call WRITES `partial`, so it must be sequenced BEFORE the flag is
+ * read — reading both in one full-expression is undefined behaviour (C11
+ * 6.5p2): clang let the call win, gcc let the read win and every straddle case
+ * printed partial=-1. CHKP exists so this cannot be written wrongly again. */
+#define CHKP(what, want, wantp, call) do {		\
+		int g_ = (call);			\
+		int gp_ = partial;			\
+							\
+		chkp((what), g_, (want), gp_, (wantp));	\
+	} while (0)
+
 static void chkp(const char *what, int got, int want, int gotp, int wantp)
 {
 	if (got != want || gotp != wantp) {
@@ -69,30 +80,25 @@ int main(void)
 	lib[3].off = 0x313000; lib[3].end = 0x332000; lib[3].x = 0; lib[3].w = 1;
 
 	partial = -1;
-	chkp("straddle 1 [0x60000,0x70000) R+text",
-	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x60000, 0x10000, &partial),
-	     0x20, partial, 0);
+	CHKP("straddle 1 [0x60000,0x70000) R+text", 0x20, 0,
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x60000, 0x10000, &partial));
 	partial = -1;
-	chkp("straddle 2 [0x250000,0x260000) text+R",
-	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x250000, 0x10000, &partial),
-	     0x20, partial, 0);
+	CHKP("straddle 2 [0x250000,0x260000) text+R", 0x20, 0,
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x250000, 0x10000, &partial));
 	partial = -1;
-	chkp("straddle 3 [0x310000,0x320000) R+RW",
-	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x310000, 0x10000, &partial),
-	     0x04, partial, 0);
+	CHKP("straddle 3 [0x310000,0x320000) R+RW", 0x04, 0,
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x310000, 0x10000, &partial));
 
 	/* THE RULING: the tail [0x332000,0x340000) belongs to no segment, so the
 	 * model must not answer for the run at all. */
 	partial = -1;
-	chkp("straddle 4 [0x330000,0x340000) PARTIAL gets no record",
-	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x330000, 0x10000, &partial),
-	     0, partial, 1);
+	CHKP("straddle 4 [0x330000,0x340000) PARTIAL gets no record", 0, 1,
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x330000, 0x10000, &partial));
 
 	/* K31's case must stay 0: a fully uncovered span has no record. */
 	partial = -1;
-	chkp("uncovered [0x332000,0x333000) stays no-record",
-	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x332000, 0x1000, &partial),
-	     0, partial, 1);
+	CHKP("uncovered [0x332000,0x333000) stays no-record", 0, 1,
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x332000, 0x1000, &partial));
 
 	/* THE LOOP-PREVENTION ASSERTION: the partial run must not be handed the
 	 * covered part's 0x04 — that answer is what a write repair would re-read
@@ -114,9 +120,8 @@ int main(void)
 
 	/* a run that ENDS exactly at the last segment's end is fully covered */
 	partial = -1;
-	chkp("run ending at the segment end is covered",
-	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x330000, 0x2000, &partial),
-	     0x04, partial, 0);
+	CHKP("run ending at the segment end is covered", 0x04, 0,
+	     uml_nt_elfpt_prot_for_span_ex(lib, 4, 0x330000, 0x2000, &partial));
 
 	printf(fails ? "# FAIL\n" : "# all ok\n");
 	return fails != 0;
