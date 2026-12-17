@@ -171,3 +171,15 @@ Luật:
 2. Trước khi dispatch referee: chạy gate đó (nó chạy trong CI, nhưng local rẻ hơn 40 phút runner).
 3. Khi thấy lỗi cú pháp ở dòng N của một step dài: **tìm dấu quote lệch ở phía TRƯỚC N**, đừng sửa
    dòng N.
+
+### 6.6 Đính chính công khai khi tiền đề sai (S564e)
+
+Commit `61e82aa` nói byte ở trang chết là "libc's own bytes from offset 0x196190" và nghi
+"refill/copy sai offset của libc". **Sai.** Đo lại từ rootfs: chuỗi đó là
+**`libmount.so.1.1.0` @0x538b8**, và `0x60e938b8 - 0x538b8 = 0x60e40000` nằm trong VMA libc của
+pid 6580 ⇒ **hai file cùng một run**, không phải libc tự lệch.
+
+Luật: (1) một tiền đề sai phải được **đính chính văn bản** (PLAN/ARCHITECTURE), vì lần sau người
+đọc sẽ tin nó; (2) khi hai giả thuyết cùng khớp số liệu, chọn cái **đo được ngay ở nguồn** (byte trong
+file thật) trước cái suy luận; (3) mỗi giả thuyết phải có **một dòng log** để nó chết hoặc sống
+(`[fcache-chunk]`, `[fcache-key]`, `[fcache-alias]`).

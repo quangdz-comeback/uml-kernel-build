@@ -642,3 +642,38 @@ Nhánh giả thuyết (đo được, chưa chốt): nội dung sai là **của c
 không phải của file lạ ⇒ ưu tiên nghi **refill/copy sai offset vào run** (lớp S522 `lazy_register`
 file_off / `[mmap fill]`), rồi mới tới **pool alias** (`[phys-owner]`). Hai lớp này khác nhau ở chỗ
 run có bị free hay không, và `[phys-owner]` trả lời đúng câu đó.
+
+### D36 (2026-12-16, S564e) — ĐÍNH CHÍNH: byte ở trang chết là **libmount**, không phải "libc lệch offset"
+Ghi chú sửa lời của S564c/`61e82aa` (tiền đề sai ⇒ hướng instrument sai):
+
+Từ chính `base-debian-bookworm.img`:
+| chuỗi | trong `libc.so.6` | trong `libmount.so.1.1.0` |
+|---|---|---|
+| `s/%s.XXXXXX\0/pro` (16B) | **không tồn tại** (`find=-1`) | **0x538b8** khớp từng byte |
+| `buf\0grou` (8B) | **không tồn tại** | **0x53a96** khớp từng byte |
+
+Số học VA khớp trọn:
+`0x60e938b8 - 0x538b8 = 0x60e40000` và `0x60e93a96 - 0x53a96 = 0x60e40000`,
+mà `0x60e40000` **nằm trong** VMA libc `[0x60dc0000,0x60f80000)` của pid 6580. Vậy trang
+`0x60e93000` của init giữ **libmount[0x53000]**. `libc@0xd38b8` là **mã**, `libc@0xd3a91` là `0f 05`
+(một `syscall` hợp lệ) — đó là lý do resume vào đó đúng chỗ nhưng trang đã bị ghi đè.
+
+**Số liệu loại trừ một giả thuyết** (đo trên `.bin` thật, `inspect_ro_prefix` cùng công thức):
+| file | fsize | ro_runs | ro_bytes | ro_bytes ≤ fsize |
+|---|---|---|---|---|
+| libc.so.6 | 1922136 | 28 | 0x1c0000 | **đúng** |
+| libmount.so.1.1.0 | 408192 | 6 | 0x60000 | **đúng** |
+| libblkid.so.1.1.0 | 355328 | 5 | 0x50000 | **đúng** |
+
+⇒ `memset(clen)` **không** vượt fsize, và chunk chỉ gồm `ro_runs` run ⇒ **giả thuyết "memset/ro_runs
+làm tròn lên ghi quá fsize" bị loại**. Còn lại lớp **run bị hai file cùng claim** (D25 disjointness):
+một conn khác refill file của nó vào đúng run mà cache chunk của libc đang giữ.
+
+**Instrument (đều cap 16):**
+- `[fcache-chunk] pid= ino= fsize= ro_runs= ro_bytes= nchunks=` + `chunk[k] run= nruns= clen=`
+- `[fcache-key] hit ino= fsize= sb= ro_runs= pid=` (một HIT là lúc hai process bắt đầu share chunk)
+- `[fcache-alias] pid= fills run=0x… off=0x… but that run is fcache chunk k of ino=… — two files one run`
+  (đặt ngay trên `kcopy`/`[mmap fill]`, nơi byte của file đi vào run)
+
+`uml_nt_ans_free_live` (D35) vẫn giữ bản sửa so-**run**; 564d xác nhận 189 dòng cũ là dương tính giả
+xuyên-mm (hàm duyệt mọi conn, không so `c->mm`).

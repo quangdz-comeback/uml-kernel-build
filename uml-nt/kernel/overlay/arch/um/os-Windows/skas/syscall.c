@@ -1382,7 +1382,16 @@ static struct uml_nt_fcache_entry *uml_nt_fcache_get(
 		    g_fcache[i].mtime_sec == mtime_sec &&
 		    g_fcache[i].mtime_nsec == mtime_nsec &&
 		    g_fcache[i].ro_runs == ro_runs) {
+			static int hit_n;
+
 			g_fcache[i].last_use = ++g_fcache_tick;
+			/* S564e (b): a HIT is the moment two processes start
+			 * sharing one chunk — name the key so a cross-file hit
+			 * (ino reuse) can be told from a legitimate one. */
+			if (hit_n++ < 16)
+				os_info("[fcache-key] hit ino=%lu fsize=%llu "
+					"sb=%px ro_runs=%u pid=%d\n",
+					ino, fsize, sb, ro_runs, (int)c->pid);
 			return &g_fcache[i];
 		}
 	}
@@ -1458,6 +1467,30 @@ static struct uml_nt_fcache_entry *uml_nt_fcache_get(
 	e->ro_runs = ro_runs;
 	e->last_use = ++g_fcache_tick;
 	e->used = 1;
+	/* S564e (b): WHAT A CACHE CHUNK CLAIMS, as numbers — ino, file size,
+	 * ro_runs and each chunk's run span and length. `ro_runs*64K <= fsize`
+	 * is the property that rules out a memset past the file (measured: libc
+	 * 28*64K=0x1c0000 <= 0x1d5458, libmount 6*64K=0x60000 <= 0x63a80,
+	 * libblkid 5*64K=0x50000 <= 0x56c00). */
+	{
+		static int chunk_n;
+
+		if (chunk_n++ < 16) {
+			os_info("[fcache-chunk] pid=%d ino=%lu fsize=%llu "
+				"ro_runs=%u ro_bytes=0x%llx nchunks=%u\n",
+				(int)c->pid, ino, fsize, ro_runs,
+				(unsigned long long)ro_runs *
+				UML_NT_PHYS_RUN_SIZE, e->nchunks);
+			for (k = 0; k < e->nchunks && chunk_n < 16; k++)
+				os_info("[fcache-chunk]   chunk[%u] run=0x%llx "
+					"nruns=%u clen=0x%llx\n", k,
+					e->chunks[k].run_off,
+					e->chunks[k].nruns,
+					(unsigned long long)
+					e->chunks[k].nruns *
+					UML_NT_PHYS_RUN_SIZE);
+		}
+	}
 	return e;
 
 fail_fcache:
@@ -1505,6 +1538,48 @@ static int uml_nt_mmap_fill(struct uml_nt_stub_conn *c,
 			continue;
 		}
 		dst = v->run_off + (cur - v->start);
+		/* S564e (b): CROSS-FILE ALIAS WITNESS. 564e proved the dying page
+		 * holds libmount[0x53000] at a VA inside pid 6580's libc VMA, and
+		 * that another process (7072) refilled the same run with libblkid.
+		 * If a run being filled also belongs to an fcache chunk of a
+		 * DIFFERENT inode, that is the alias, as a line: who, which ino,
+		 * which run. */
+		{
+			static int alias_n;
+			unsigned long long dro = dst &
+				~(unsigned long long)(UML_NT_PHYS_RUN_SIZE - 1);
+			int fi;
+
+			for (fi = 0; fi < UML_NT_FCACHE_MAX; fi++) {
+				struct uml_nt_fcache_entry *fe = &g_fcache[fi];
+				unsigned int fk;
+
+				if (!fe->used)
+					continue;
+				for (fk = 0; fk < fe->nchunks; fk++) {
+					unsigned long long clo =
+						fe->chunks[fk].run_off;
+					unsigned long long chi = clo +
+						(unsigned long long)
+						fe->chunks[fk].nruns *
+						UML_NT_PHYS_RUN_SIZE;
+
+					if (dro < clo || dro >= chi)
+						continue;
+					if (alias_n++ < 16)
+						os_info("[fcache-alias] pid=%d "
+							"fills run=0x%llx "
+							"off=0x%llx but that run "
+							"is fcache chunk %d of "
+							"ino=%lu (fsize=%llu) "
+							"— two files one run\n",
+							(int)c->pid, dro,
+							(unsigned long long)off,
+							fi, fe->ino,
+							fe->fsize);
+				}
+			}
+		}
 		/* Shelley 161: never write into a run with a second
 		 * claimer. Re-home this run into a private one, leave the
 		 * siblings on the old backing, and remap the piece so the
