@@ -97,3 +97,28 @@ trên nhánh. Merge thật là `9f4ab08` (vào `2d3cb29`).
 
 Một câu trong doc không phải bằng chứng. Deliverable đúng của một "merge round" là: commit trên
 origin + hai lệnh trên trả lời đúng + test của nhánh kia **có mặt và chạy được**.
+
+### 6.1 Luật grep phủ định (S564): một gate không được đỏ vì chính nó
+
+`NATIVE glibc gate (M5.4 c2)` đỏ **một ngày, 30+ run** vì dòng cuối là
+
+```sh
+grep -q "cannot\|error while loading" glibc.log && { echo "the glibc loader reported failure"; exit 1; }
+```
+
+và stub của chính ta in, mỗi boot bình thường:
+
+```
+[view-prot] union-xw=1 why=cannot-split covered=full va=0x60860000 len=0x200000
+```
+
+⇒ `cannot` khớp **instrument của mình**. Mọi grep khẳng định trong gate đều pass; chỉ grep phủ định sai.
+
+Luật (áp cho **mọi** gate đọc log dùng chung — host + guest + stub):
+
+1. grep phủ định phải khớp **cụm từ của bên thứ ba** (`error while loading shared libraries`,
+   `cannot open shared object file`, `symbol lookup error`, `version 'GLIBC_x' not found`), **không**
+   khớp một từ đơn có thể xuất hiện trong instrument của chính mình;
+2. phải **bỏ qua các dòng `[tag]`** do mình in (`grep -v '^\['`);
+3. và khi một gate đỏ >1 run, **đọc log thật** trước khi nghi kernel: câu hỏi đầu tiên là
+   "gate này có thể đỏ vì chính gate không?".
