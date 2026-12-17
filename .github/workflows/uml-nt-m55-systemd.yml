@@ -232,7 +232,11 @@ jobs:
                           /mnt/m55a-rootfs/etc/cloud/cloud.cfg.d
             printf 'instance-id: uml-nt-ci-1\nlocal-hostname: umlnt\n' \
               | sudo tee /mnt/m55a-rootfs/var/lib/cloud/seed/nocloud-net/meta-data >/dev/null
-            printf '#cloud-config\nruncmd:\n  - sh -c \'echo CLOUD-INIT-OK > /dev/console\'\n' \
+            # D34: single-quoted shell string — \' is NOT an escape there, it
+            # CLOSES the string and phase-shifts the rest of the step (it swallowed
+            # the awk quote 50 lines below and the referee died in PREP). Double
+            # quotes inside are safe and do not need escaping.
+            printf '#cloud-config\nruncmd:\n  - sh -c "echo CLOUD-INIT-OK > /dev/console"\n' \
               | sudo tee /mnt/m55a-rootfs/var/lib/cloud/seed/nocloud-net/user-data >/dev/null
             printf 'datasource_list: [ NoCloud ]\n' \
               | sudo tee /mnt/m55a-rootfs/etc/cloud/cloud.cfg.d/99-nocloud.cfg >/dev/null

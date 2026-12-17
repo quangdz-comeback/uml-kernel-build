@@ -14,8 +14,9 @@
 # What it demands (all of them):
 #   1  an ANCHORED, standalone `LOGIN-OK` line;
 #   2  NOTHING from the death list after the marker:
-#      Caught <  | Freezing | KERNEL NATIVE FAULT | died silently |
-#      SYSCALL-MISCLASS | userspace-tmo | [death-loop]
+#      Caught <  | Freezing | KERNEL NATIVE FAULT | Kernel panic |
+#      Attempted to kill init | died silently | SYSCALL-MISCLASS |
+#      userspace-tmo | [death-loop]
 #   3  the run's own [shape] line says stall=0 and fault=0.
 set -uo pipefail
 
@@ -29,7 +30,8 @@ if [ -z "$mk" ]; then
 fi
 echo "closure: marker at line $mk"
 
-DEATH_RE='Caught <|Freezing|KERNEL NATIVE FAULT|died silently|SYSCALL-MISCLASS|userspace-tmo|\[death-loop\]'
+# D33b: a PANIC is a death too — a run whose init panicked cannot close anything.
+DEATH_RE='Caught <|Freezing|KERNEL NATIVE FAULT|Kernel panic|Attempted to kill init|died silently|SYSCALL-MISCLASS|userspace-tmo|\[death-loop\]'
 post=$(tail -n +"$mk" "$LOG" | grep -nE "$DEATH_RE" | head -5)
 if [ -n "$post" ]; then
 	echo "closure: MISS — the run died after the marker (a milestone cannot close here):"

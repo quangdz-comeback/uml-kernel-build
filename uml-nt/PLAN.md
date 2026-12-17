@@ -146,3 +146,28 @@ giờ tới lượt. Nó đỏ 7+ finding ngay khi lần đầu được chạy.
 Luật: khi sửa một bước CI, **kiểm các bước sau nó** cũng chạy (đừng để một bước đỏ che ba bước xanh
 giả); và khi một bước "luôn xanh", xác nhận nó **thực sự đã chạy** (có log riêng), chứ không chỉ
 "không thấy đỏ".
+
+### 6.4 Diễn đạt chính xác (S564): `01dbbf0` là "closure rule + cap", KHÔNG phải "fix death loop"
+
+`01dbbf0` làm closure rule thấy death-loop và thêm cap 64 lần. Nó **không** sửa nguyên nhân:
+nhánh stub-chết trong `skas/process.c` in rồi `continue`, không `do_exit` ⇒ cùng một cái chết được
+báo lại 10.588 lần. Nguyên nhân được sửa ở **D33b** (`do_exit` trong nhánh stub-chết).
+
+Luật: khi mô tả một commit, nói nó **làm gì** (rule/cap/fix) — không dùng "fix X" cho một thay đổi
+chỉ làm X **ồn ào hơn** hoặc **rẻ hơn**.
+
+### 6.5 Trước mỗi referee: `bash -n` mọi `run:` của workflow (S564b/D34)
+
+Referee `50133849036` chết ở **PREP** vì một lỗi **cú pháp**: `printf '… \'echo …\' …'` — trong
+single-quote của shell, `\'` **không** phải escape; nó đóng chuỗi, phase-shift phần còn lại của step
+và nuốt dấu `'` mở `awk` ở dòng 133 (báo lỗi "ở dòng 134", cách chỗ sai ~50 dòng). 123 unit test
+xanh, 3 workflow xanh — vì **không có gì chạy `bash -n` trên workflow**.
+
+Luật:
+1. `uml-nt/tests/test_workflow_bash_syntax.sh` là gate: trích mọi `run:` của mọi workflow qua YAML,
+   tôn trọng `shell:` của step **và** `defaults.run.shell` (job/workflow); step `powershell|pwsh`
+   được **skip** (bash -n trên PowerShell là báo động giả — 6 step); phần còn lại `bash -n`.
+   Có **negative control**: đưa lại đúng chuỗi `\'` sai ⇒ test phải FAIL.
+2. Trước khi dispatch referee: chạy gate đó (nó chạy trong CI, nhưng local rẻ hơn 40 phút runner).
+3. Khi thấy lỗi cú pháp ở dòng N của một step dài: **tìm dấu quote lệch ở phía TRƯỚC N**, đừng sửa
+   dòng N.

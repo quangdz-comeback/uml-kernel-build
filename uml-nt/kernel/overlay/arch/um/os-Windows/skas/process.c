@@ -1100,8 +1100,12 @@ static void uml_nt_death_loop_note(int pid, unsigned long long rip, int cmd)
 			" — stopping the boot (this is a loop, not a result)" :
 			" (still counting)");
 	if (g_death_loop[slot].n >= UML_NT_DEATH_LOOP_MAX) {
+		/* D33b: with the stub-death path now running do_exit this cannot be
+		 * reached from a dead stub — it stays as a safety net for any path
+		 * that still re-enters without exiting. */
 		os_info("[death-loop] pid=%d died %u times at rip=0x%llx; the run "
-			"stops here instead of burning the bound\n",
+			"stops here instead of burning the bound (the task was not "
+			"exited — see D33b)\n",
 			pid, g_death_loop[slot].n, rip);
 		os_dump_core();
 	}
@@ -3044,6 +3048,32 @@ void userspace(struct uml_pt_regs *regs)
 						os_info("[host-ptr] action=report "
 							"fatal=0 — the round continues "
 							"(the task's death is its own)\n");
+
+					/* D33b (S564): THE TASK EXITS HERE. Until this
+					 * line the branch printed 376 lines of
+					 * diagnostics and then `continue`d, so the
+					 * kernel never ran do_exit for a stub that had
+					 * died: WaitForMultipleObjects timed out every
+					 * 50 ms, GetExitCodeProcess still said
+					 * "not STILL_ACTIVE", and the SAME death was
+					 * reported again — 10,588 times in referee
+					 * 49892179473 (~133.8 ms per round) until the
+					 * 1500 s bound killed the run.
+					 *
+					 * The "guest halted" path (rc == 1, below) already
+					 * exits the task; this path is the same event and
+					 * gets the same treatment. Upstream UML does it in
+					 * userspace() too. The consequence is the loud one
+					 * the gates assert: a dead init panics
+					 * ("Attempted to kill init") instead of looping. */
+					os_info("[stub-death] pid=%d code=%lu cmd=%u "
+						"rip=0x%llx — the stub is gone; the task "
+						"exits now (do_exit, exit %u)\n",
+						mm_id->pid, (unsigned long)code,
+						(unsigned)c->d->cmd,
+						c->d->regs.rip,
+						(unsigned)(code & 0xffu));
+					do_exit((long)(code & 0xffu) << 8);
 				}
 				wait_tmo++;
 				/* Shelley 195: under the debugger every round is

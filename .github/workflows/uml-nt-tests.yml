@@ -225,6 +225,11 @@ jobs:
           bash uml-nt/tests/test_m55b2_net_gate.sh
           # S564/D33: the closure rule sees the death loop it was blind to.
           bash uml-nt/tests/test_closure_rule.sh
+          # S564/D33b: a dead stub must EXIT its task, not be reported again.
+          bash uml-nt/tests/test_stub_death_exits.sh
+          # S564b/D34: every workflow `run:` must be valid bash (the PREP syntax
+          # error that burned a referee), with pwsh steps skipped honestly.
+          bash uml-nt/tests/test_workflow_bash_syntax.sh
           # S550: found-vs-patched is a line, and init's ring is written.
           bash uml-nt/tests/test_sweep_counts_and_ring_site.sh
           # S551: the sweep re-anchors at page boundaries and never abandons.
@@ -401,6 +406,8 @@ jobs:
             uml-nt/tests/test_partial_span_d31.sh \
             uml-nt/tests/test_m55b2_net_gate.sh \
             uml-nt/tests/test_closure_rule.sh \
+            uml-nt/tests/test_stub_death_exits.sh \
+            uml-nt/tests/test_workflow_bash_syntax.sh \
             uml-nt/tools/closure_rule.sh \
             uml-nt/tests/test_sweep_counts_and_ring_site.sh \
             uml-nt/tests/test_sweep_page_anchor.sh \

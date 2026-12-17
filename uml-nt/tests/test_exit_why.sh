@@ -10,15 +10,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S="$HERE/../kernel/overlay/arch/um/os-Windows/skas/syscall.c"
 M="$HERE/../kernel/overlay/arch/um/os-Windows/skas/mmctx.c"
 
-# 1. the dump is 64 for a chain/login conn, not 16
-awk '/^void uml_nt_sc_dump_final/,/^}/' "$S" | grep -q 'sc_total < 200' \
+# S564b: `awk … | grep -q` under `set -o pipefail` is a race — grep exits at the
+# first match, awk takes SIGPIPE, and the PIPELINE reports failure (this test
+# flaked exactly that way). Capture the body once, then grep the file.
+BODY="$(awk '/^void uml_nt_sc_dump_final/,/^}/' "$S")"
+grep -q 'sc_total < 200' <<<"$BODY" \
 	|| { echo "FAIL: the death dump is not 200 wide"; exit 1; }
-
-# 2. [exit-why] is emitted where the conn actually dies (the dump's own door),
-#    and it names how from the ring instead of assuming a syscall
-awk '/^void uml_nt_sc_dump_final/,/^}/' "$S" | grep -q '\[exit-why\]' \
+grep -q '\[exit-why\]' <<<"$BODY" \
 	|| { echo "FAIL: [exit-why] is not on the teardown door"; exit 1; }
-awk '/^void uml_nt_sc_dump_final/,/^}/' "$S" | grep -q 'munmap_burst' \
+grep -q 'munmap_burst' <<<"$BODY" \
 	|| { echo "FAIL: [exit-why] cannot name a munmap-burst exit"; exit 1; }
 grep -q 'uml_nt_sc_dump_final' "$M" \
 	|| { echo "FAIL: the teardown does not reach the dump"; exit 1; }

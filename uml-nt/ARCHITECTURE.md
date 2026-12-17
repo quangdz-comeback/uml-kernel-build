@@ -571,3 +571,48 @@ vì nó là nhãn, không phải gate.
 
 **CẤM:** nới closure rule để green; coi `[shape] stall=1` là "chấp nhận được"; đóng milestone trên
 một run có death-loop dù marker có mặt.
+
+### D33b (2026-12-16, S564) — cái chết phải được BÁO, không phải được IN LẠI
+`[death-loop]` (D33.5) chỉ là **băng gạc**. Lỗi gốc: trong `skas/process.c`, nhánh
+`if (code != UML_NT_STILL_ACTIVE)` — stub đã chết — in 376 dòng chẩn đoán rồi **`continue`**.
+Nhánh đó **không bao giờ `do_exit`**; `do_exit` chỉ có ở nhánh `if (rc == 1)` (guest halted) *ngoài*
+vòng wait. Hệ quả: `WaitForMultipleObjects(..., 50)` timeout lại sau 50 ms, `GetExitCodeProcess` vẫn
+"không STILL_ACTIVE", và **cùng một cái chết được báo lại y hệt** — 10.588 lần trong referee
+`49892179473` (~133,8 ms/vòng: 50 ms timeout + ~84 ms in 376 dòng), tới khi bound 1500 s giết run.
+
+**Quyết:** nhánh stub-chết **exit task** như nhánh halted — `do_exit((long)(code & 0xff) << 8)` —
+sau khi in `[stub-death] pid=… code=… cmd=… rip=…`. Đây là điều upstream UML làm trong `userspace()`
+và là điều làm run **ồn ào đúng cách**: init chết ⇒ `Attempted to kill init` panic, gate thấy, không
+vòng lặp. Đã kiểm: không có lý do "để task sống" ở nhánh này — nó chỉ in.
+
+- `[death-loop]` 64 lần **giữ** như lưới an toàn cho đường nào còn tái nhập mà không exit; câu của nó
+  nay nói rõ "the task was not exited — see D33b".
+- `tools/closure_rule.sh` thêm `Kernel panic` và `Attempted to kill init` vào danh sách chết
+  (một panic **là** chết; trước đó rule bỏ sót).
+- Test `tests/test_stub_death_exits.sh` (đỏ-trước): khớp ngoặc để chứng minh **chính nhánh
+  stub-chết** có `do_exit`, `[stub-death]` tồn tại, cap nói D33b, và log `[stub-death]` + panic bị
+  closure rule từ chối. Trên cây trước D33b: đỏ ("prints and continues; it never exits the task").
+
+**CẤM:** thêm cap thay cho exit; coi `01dbbf0` là "fix death loop" (nó là **closure rule + cap**).
+
+### D34 (2026-12-16, S564b) — instrument chưa tồn tại thì không "xanh", nó **im lặng**
+Referee `50133849036` chết ở bước **PREP** với `syntax error near unexpected token '('` báo ở dòng
+134 — nhưng dòng sai là **82**: `printf '#cloud-config… -c \'echo CLOUD-INIT-OK …\''` — trong
+single-quote của shell, `\'` **không** phải escape: nó **đóng** chuỗi, rồi mở lại, và cái quote mở
+của `sudo awk '` (khối PAM S449, ~50 dòng dưới) bị nuốt. Từ đó awk body được shell đọc như lệnh
+thường ⇒ lỗi cú pháp.
+
+123 unit test xanh và 3 workflow xanh **không** thấy nó, vì **không có bước nào `bash -n` các `run:`
+của workflow**. Cùng họ với S564 (closure rule mù) và S559 (lint bị masked): *một instrument không
+tồn tại thì không xanh, nó im lặng.*
+
+**Quyết:**
+- Gate `uml-nt/tests/test_workflow_bash_syntax.sh`: trích mọi `run:` qua YAML, **tôn trọng `shell:`**
+  của step và `defaults.run.shell`; step `powershell|pwsh` **skip** (bash -n trên PowerShell là báo
+  động giả — 6 step trong CI); còn lại `bash -n`; **negative control** dựng lại đúng chuỗi `\'` sai
+  và đòi gate FAIL. Đo trên cây này: `bash ok=147, pwsh skipped=6, bad=0`; trên cây trước fix:
+  `bad=1` đúng step PREP.
+- Sửa tối thiểu (1 dòng): double-quote bên trong single-quote printf.
+- **Không** tắt cloudinit/M5.5b-3 để né lỗi: fix cái quote, giữ cái gate.
+- Luật PLAN §6.5: trước mỗi referee, `bash -n` mọi workflow run-block; khi lỗi cú pháp báo ở dòng N
+  của step dài thì **tìm quote lệch phía trước N**.
