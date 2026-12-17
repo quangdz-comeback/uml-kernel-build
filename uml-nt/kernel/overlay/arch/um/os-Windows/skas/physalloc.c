@@ -147,6 +147,15 @@ long long uml_nt_phys_alloc_span(struct uml_nt_phys *p, int nruns)
 		p->gen[i + k] = p->epoch;
 		p->touch[i + k] = p->epoch;
 	}
+	/* S564g (D25 at the source): a span that LANDS INSIDE a live conn's mapping
+	 * is the flat-space disjointness violation this whole hunt is about — and it
+	 * is checkable HERE, at the handout, instead of after a death. The hook does
+	 * the conn scan (this file stays pure); the line is "[phys-owner] … STILL
+	 * MAPPED by pid …". A 6-run span at 0x1a80000 inside libc's 28-run cached
+	 * chunk [0x1a00000,0x1bc0000) is exactly that shape. */
+	if (uml_nt_phys_event != (uml_nt_phys_event_fn)0)
+		uml_nt_phys_event("alloc-span", off, nruns, 1,
+				  (const void *)0);
 	/* THE ZERO-PAGE CONTRACT (M5.6a — the hunt's endgame): guest
 	 * RAM is one pagefile-backed NT section; NtExtendSection does
 	 * NOT zero the extension and the run recycling hands a freed

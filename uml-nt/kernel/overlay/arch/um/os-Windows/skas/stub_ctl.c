@@ -12889,9 +12889,12 @@ void uml_nt_phys_zero_flat(long long off, int nruns)
  * feed. */
 void uml_nt_phys_owner_report(long long off, int nruns, int refs, int *budget);
 
+static const char *g_owner_report_kind = "free";
+
 void uml_nt_phys_owner_report(long long off, int nruns, int refs, int *budget)
 {
 	unsigned long long lo = (unsigned long long)off;
+	const char *kind_here = g_owner_report_kind;
 	unsigned long long hi = lo + (unsigned long long)nruns *
 				UML_NT_PHYS_RUN_SIZE;
 	int i, said = 0;
@@ -12923,21 +12926,21 @@ void uml_nt_phys_owner_report(long long off, int nruns, int refs, int *budget)
 				fn = cf;
 				(void)uml_nt_fmap_off_of((int)c->pid, va,
 							&fo);
-				os_info("[phys-owner] free off=0x%llx RUN %d "
+				os_info("[phys-owner] %s off=0x%llx RUN %d "
 					"STILL MAPPED by pid %d va=0x%llx "
 					"run=[0x%llx,0x%llx) prot=0x%x "
-					"file=%s file_off=0x%llx refs=%d — the "
-					"pool may hand these pages to another "
-					"file\n", lo, said, (int)c->pid, va, vlo,
-					vhi, vm->prot, fn, fo, refs);
+					"file=%s file_off=0x%llx refs=%d — this "
+					"page is claimed twice (D25)\n",
+					kind_here, lo, said, (int)c->pid, va,
+					vlo, vhi, vm->prot, fn, fo, refs);
 			}
 			said++;
 		}
 	}
 	*budget += said;
 	if (said == 0 && *budget == 0) {
-		os_info("[phys-owner] free off=0x%llx refs=%d no live mm "
-			"translates into it (clean release)\n", lo, refs);
+		os_info("[phys-owner] %s off=0x%llx refs=%d no live mm "
+			"translates into it (clean)\n", kind_here, lo, refs);
 		*budget = 8;	/* say the clean case once, then stay quiet */
 	}
 }
@@ -12958,7 +12961,11 @@ void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
 	static int n_park_log;
 	static int n_free_log;
 	int is_free = (strcmp(kind, "free") == 0);
-	int normal = (strcmp(kind, "park") == 0 || is_free);
+	/* S564g: the SAME check belongs at handout — a span landing inside a live
+	 * conn's mapping is D25 broken, and it is the one moment it is cheap to
+	 * prove. Both get the live-mapping report; both have their own budget. */
+	int is_alloc = (strcmp(kind, "alloc-span") == 0);
+	int normal = (strcmp(kind, "park") == 0 || is_free || is_alloc);
 
 	if (owner != (const void *)0) {
 		if (!normal || (is_free ? ++n_free_log : ++n_park_log) <=
@@ -12968,9 +12975,10 @@ void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
 				(unsigned long long)off, nruns, refs,
 				(unsigned long)((const struct uml_nt_stub_conn *)
 						owner)->pid);
-		if (is_free) {
+		if (is_free || is_alloc) {
 			static int owner_n2;
 
+			g_owner_report_kind = is_alloc ? "alloc" : "free";
 			uml_nt_phys_owner_report(off, nruns, refs, &owner_n2);
 		}
 		return;
@@ -12984,9 +12992,10 @@ void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
 	 * pool may hand those pages to another file. Name the conns and the
 	 * file each of them believes is there. Capped: this is a red alert,
 	 * not a feed. */
-	if (is_free) {
+	if (is_free || is_alloc) {
 		static int owner_n;
 
+		g_owner_report_kind = is_alloc ? "alloc" : "free";
 		uml_nt_phys_owner_report(off, nruns, refs, &owner_n);
 	}
 	if (nruns > 0 && (strcmp(kind, "park") == 0 ||

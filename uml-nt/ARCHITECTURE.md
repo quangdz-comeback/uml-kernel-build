@@ -698,3 +698,29 @@ câm, không phải từ một phép đo.
 PASS; `[file-content] tag=death file=libc.so.6 offset=0xd3a96 file16=libc[0xd3a96]
 guest16=libmount[0x53a96] verdict=MISMATCH` ⇒ run **0x1ad0000** giữ nội dung `libmount[0x50000..]`
 (dời đúng `0x3a96` trong run, cùng in-run offset với `0xd3a96`).
+
+### D38 (2026-12-16, S564g) — D25 kiểm được **ngay tại handout**, không phải sau khi chết
+Số học từ artifact `50135735957` (Shelley tự chạy):
+- VMA libc của pid 6584: `run_off=0x1a00000`, **28 run** (ro_runs của libc) ⇒ chunk cache phủ
+  `[0x1a00000, 0x1bc0000)`; trang chết ở run **0x1ad0000**.
+- VMA libmount của cùng tiến trình: `run_off=0x1f80000`, foff 0x50000 ⇒ run **0x1fd0000** — **khác
+  run**. Vậy nội dung libmount **không** tới từ mapping của chính tiến trình đó.
+- Nếu một chunk libmount **6 run** từng được cấp ở **0x1a80000** thì `0x1a80000+0x50000 = 0x1ad0000`
+  — **đúng run chết**, và `[0x1a80000,0x1ae0000)` **nằm trọn trong** chunk libc
+  `[0x1a00000,0x1bc0000)`. Đó là **D25 bị phá**: một span được cấp **bên trong** span đang sống.
+
+Vì vậy phép kiểm đúng chỗ là **tại `uml_nt_phys_alloc_span()`** — nơi đã có `refs[i+k] != 0 ⇒
+alloc-reject`. Nếu một span lọt vào giữa một chunk đang sống thì **refs của các run giữa đã là 0**
+trong khi VMA còn map chúng; kiểm ngay lúc cấp, in một dòng, thay vì suy luận từ cái chết:
+
+- `[phys] alloc-span off=… runs=…` (budget riêng) và, khi có conn còn dịch vào span đó:
+  `[phys-owner] alloc off=0x… RUN k STILL MAPPED by pid … va=… run=[..) prot=… file=… file_off=…
+  refs=… — this page is claimed twice (D25)`.
+- Ngược lại khi trả về pool: `[phys-owner] free …` (cùng dạng).
+
+Bằng chứng phụ cần đọc ở referee tới: `[fcache-chunk]` cho libc (28 run) và libmount (6 run) —
+nếu hai chunk **chồng run**, dòng `[fcache-chunk] chunk[k] run=` của hai ino khác nhau sẽ trùng
+khoảng; nếu không chồng thì span bị cấp từ đường khác (mmap thường) và `[phys-owner] alloc` sẽ nói.
+
+**Ghi chú instrument:** `[view-prot]` chỉ in 32 dòng (`g_view_prot_n < 32`) — sự vắng mặt của nó
+**không** là bằng chứng (cùng bài học D37 với `[phys]`).

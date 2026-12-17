@@ -35,7 +35,7 @@ grep -q 'uml_nt_phys_owner_report(off, nruns, refs, &owner_n)' "$C" \
 	|| { echo "FAIL: the owner report is not called on a free"; fails=$((fails+1)); }
 grep -q 'STILL MAPPED by pid' "$C" \
 	|| { echo "FAIL: the owner line does not name the live mapper"; fails=$((fails+1)); }
-grep -q 'may hand these pages to another' "$C" \
+grep -q 'claimed twice (D25)' "$C" \
 	|| { echo "FAIL: the line does not state the consequence"; fails=$((fails+1)); }
 grep -q 'if (\*budget >= 8)' "$C" \
 	|| { echo "FAIL: the owner report is unbounded"; fails=$((fails+1)); }
@@ -64,6 +64,18 @@ awk '/if \(owner != \(const void \*\)0\)/,/return;/' "$C" | grep -q 'uml_nt_phys
 	|| { echo "FAIL: the owner report is skipped on the tagged (owner!=NULL) path"; fails=$((fails+1)); }
 grep -q '\[fcache-reclaim\] ino=%lu fsize=%llu ro_runs=%u' "$S" \
 	|| { echo "FAIL: no [fcache-reclaim] line"; fails=$((fails+1)); }
+
+
+# (g) S564g: the D25 overlap is checkable AT THE HANDOUT. A span that lands inside
+#     a live conn's mapping is the shape of the dying run (a 6-run span at
+#     0x1a80000 sits inside libc's 28-run cached chunk [0x1a00000,0x1bc0000)).
+P="$HERE/../kernel/overlay/arch/um/os-Windows/skas/physalloc.c"
+grep -q 'uml_nt_phys_event("alloc-span"' "$P" \
+	|| { echo "FAIL: the handout is not reported"; fails=$((fails+1)); }
+grep -q 'for (k = 0; k < nruns; k++) {' "$P" || true
+grep -q 'is_alloc' "$C" || { echo "FAIL: alloc-span does not reach the report"; fails=$((fails+1)); }
+grep -q 'claimed twice (D25)' "$C" \
+	|| { echo "FAIL: the report does not name the D25 claim"; fails=$((fails+1)); }
 
 echo "phys_owner_witness: $([ "$fails" = 0 ] && echo 'all ok' || echo FAIL)"
 [ "$fails" = 0 ]
