@@ -267,8 +267,10 @@ static void test_phys_d22(void)
 	ans_free_live_fake_reset();
 	uml_nt_mm_drop_for(&parent, &p, &connA);
 	CHECK(ans_free_live_fake_count() == 1);
-	CHECK(ans_free_live_fake_lo(0) == RAM);
-	CHECK(ans_free_live_fake_hi(0) == RAM + 2 * RUN);
+	/* S564i: the witness is handed the RELEASED RUN SPAN (physical), not the VA
+	 * range — VA is per process and comparing it fired 1,033 false alarms. */
+	CHECK(ans_free_live_fake_lo(0) == (unsigned long long)r);
+	CHECK(ans_free_live_fake_hi(0) == (unsigned long long)r + 2 * RUN);
 	CHECK(ans_free_live_fake_why(0) != NULL &&
 	      strcmp(ans_free_live_fake_why(0), "mm-drop") == 0);
 	CHECK(uml_nt_phys_refs(&p, r) == 1);
@@ -277,8 +279,8 @@ static void test_phys_d22(void)
 	ans_free_live_fake_reset();
 	uml_nt_mm_drop_for(&child, &p, &connB);
 	CHECK(ans_free_live_fake_count() == 1);
-	CHECK(ans_free_live_fake_lo(0) == RAM);
-	CHECK(ans_free_live_fake_hi(0) == RAM + 2 * RUN);
+	CHECK(ans_free_live_fake_lo(0) == (unsigned long long)r);
+	CHECK(ans_free_live_fake_hi(0) == (unsigned long long)r + 2 * RUN);
 	CHECK(uml_nt_phys_parked(&p) == 1);
 	CHECK(mock_taken[0]);
 
