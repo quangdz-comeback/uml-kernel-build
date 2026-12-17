@@ -164,6 +164,7 @@ static inline int uml_nt_elfpt_prot_from_segments(
  *   any X in the span   -> 0x20 (0x40 when the span also carries W)
  *   X and W in one span -> 0x40 (cannot split: one VirtualProtect per run)
  *   pure R              -> 0x02
+ *   no segment overlap  -> 0 (caller keeps its own prot)
  */
 /* D31 (2026-12-16, Shelley's ruling): THE MODEL MAY ONLY SPEAK FOR A SPAN IT
  * FULLY COVERS.
@@ -210,7 +211,7 @@ static inline int uml_nt_elfpt_prot_for_span_ex(
 {
 	unsigned long long lo = off, hi = off + len;
 	unsigned long long p;
-	int i, has_x = 0, has_w = 0;
+	int i, has_x = 0, has_w = 0, covered = 0;
 
 	if (partial != 0)
 		*partial = 0;
@@ -230,6 +231,7 @@ static inline int uml_nt_elfpt_prot_for_span_ex(
 			continue;
 		if (r[i].end <= lo || r[i].off >= hi)
 			continue;	/* no overlap with the span */
+		covered = 1;
 		/* the bss tail is RW even when the file part is R */
 		if (r[i].bss_to > r[i].bss_from &&
 		    r[i].bss_to > lo && r[i].bss_from < hi)
@@ -241,6 +243,8 @@ static inline int uml_nt_elfpt_prot_for_span_ex(
 		else if (r[i].w)
 			has_w = 1;
 	}
+	if (!covered)
+		return 0;
 	if (has_x && has_w)
 		return 0x40;
 	if (has_x)

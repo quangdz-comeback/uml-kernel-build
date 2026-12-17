@@ -971,7 +971,7 @@ static int witness_off(void)
 			uml_nt_witness_off = 0;
 	if (uml_nt_witness_off)
 		os_info("[witness] uml_nt_witness=0 — guest-visible "
-			"instrumentation OFF (cowtrap/mapcanary/ss)\n");
+			"instrumentation OFF (cowtrap/mapcanary/ss/kheap)\n");
 	return uml_nt_witness_off;
 }
 
@@ -7788,7 +7788,18 @@ static void tcache_watch(struct uml_nt_stub_conn *c)
 
 		if (kheap_owner == NULL)
 			kheap_owner = c;
-		if (kheap_owner == c) {
+		if (witness_off()) {
+			static int off_logged;
+
+			if (!off_logged) {
+				off_logged = 1;
+				os_info("[kheap] OFF: uml_nt_witness=0; no "
+					"kernel-flat heap page is protected\n");
+			}
+		}
+		/* A witness requested off must not leave an RO trap under a
+		 * legitimate raw_copy_to_user writeback. */
+		if (kheap_owner == c && !witness_off()) {
 			for (vi2 = 0; vi2 < mm->nvma; vi2++) {
 				const struct uml_nt_vma *pv =
 					&mm->vma[vi2];

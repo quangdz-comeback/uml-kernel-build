@@ -985,6 +985,7 @@ __attribute__((naked)) static void fs_trampoline_sys(void)
 		 * death anywhere in the prefix is reported as entered (not
 		 * "armed only"). MOV-only, no flags, no stack. */
 		HOP_LIVE_STAMP_ENTER()
+		HOP_LIVE_FLAGS_SAVE()
 		"movq	fs_stage(%rip), %r11\n\t"
 		"testq	%r11, %r11\n\t"
 		"jz	1f\n\t"
@@ -999,15 +1000,6 @@ __attribute__((naked)) static void fs_trampoline_sys(void)
 		"movb	$2, (%r11)\n\t"
 		"2:\n\t"
 		"incq	fs_tramp_post(%rip)\n\t"
-		/* snapshot (id first, so a cross-round compare is impossible) */
-		"movq	fs_tramp_snap_id(%rip), %r11\n\t"
-		"movq	%r11, fs_tramp_ent_id(%rip)\n\t"
-		"movq	%rsp, fs_tramp_ent_rsp(%rip)\n\t"
-		"leaq	fs_tramp_tfslot+8(%rip), %rsp\n\t"
-		"pushfq\n\t"
-		"popq	%r11\n\t"
-		"movq	%r11, fs_tramp_ent_fl(%rip)\n\t"
-		"movq	fs_tramp_ent_rsp(%rip), %rsp\n\t"
 		"movq	fs_stage(%rip), %r11\n\t"
 		"testq	%r11, %r11\n\t"
 		"jz	3f\n\t"
@@ -1016,16 +1008,17 @@ __attribute__((naked)) static void fs_trampoline_sys(void)
 		"movq	fs_ts(%rip), %r11\n\t"
 		"testq	%r11, %r11\n\t"
 		"jz	4f\n\t"
-		"pushq	%rax\n\t"
-		"pushq	%rdx\n\t"
+		"movq	%rax, fs_tramp_tfslot(%rip)\n\t"
+		"movq	%rdx, fs_tramp_tfslot+8(%rip)\n\t"
 		"rdtsc\n\t"
 		"shlq	$32, %rdx\n\t"
 		"orq	%rdx, %rax\n\t"
 		"movq	%rax, (%r11)\n\t"
-		"popq	%rdx\n\t"
-		"popq	%rax\n\t"
+		"movq	fs_tramp_tfslot+8(%rip), %rdx\n\t"
+		"movq	fs_tramp_tfslot(%rip), %rax\n\t"
 		"4:\n\t"
 		HOP_LIVE_STAMP_COMMIT("1")
+		HOP_LIVE_FLAGS_RESTORE()
 		"movq	fs_save_r11(%rip), %r11\n\t"
 		"jmp	*fs_tramp_target(%rip)\n\t"
 	);
@@ -1039,16 +1032,9 @@ __attribute__((naked)) static void fs_trampoline_fault(void)
 	__asm__ volatile (
 		/* S13: entry mark first — see fs_trampoline_sys. */
 		HOP_LIVE_STAMP_ENTER()
+		HOP_LIVE_FLAGS_SAVE()
 		"movq	fs_tramp_base(%rip), %r11\n\t"
 		"wrfsbase %r11\n\t"
-		"movq	fs_tramp_snap_id(%rip), %r11\n\t"
-		"movq	%r11, fs_tramp_ent_id(%rip)\n\t"
-		"movq	%rsp, fs_tramp_ent_rsp(%rip)\n\t"
-		"leaq	fs_tramp_tfslot+8(%rip), %rsp\n\t"
-		"pushfq\n\t"
-		"popq	%r11\n\t"
-		"movq	%r11, fs_tramp_ent_fl(%rip)\n\t"
-		"movq	fs_tramp_ent_rsp(%rip), %rsp\n\t"
 		"movq	fs_stage(%rip), %r11\n\t"
 		"testq	%r11, %r11\n\t"
 		"jz	3f\n\t"
@@ -1057,16 +1043,17 @@ __attribute__((naked)) static void fs_trampoline_fault(void)
 		"movq	fs_ts(%rip), %r11\n\t"
 		"testq	%r11, %r11\n\t"
 		"jz	4f\n\t"
-		"pushq	%rax\n\t"
-		"pushq	%rdx\n\t"
+		"movq	%rax, fs_tramp_tfslot(%rip)\n\t"
+		"movq	%rdx, fs_tramp_tfslot+8(%rip)\n\t"
 		"rdtsc\n\t"
 		"shlq	$32, %rdx\n\t"
 		"orq	%rdx, %rax\n\t"
 		"movq	%rax, (%r11)\n\t"
-		"popq	%rdx\n\t"
-		"popq	%rax\n\t"
+		"movq	fs_tramp_tfslot+8(%rip), %rdx\n\t"
+		"movq	fs_tramp_tfslot(%rip), %rax\n\t"
 		"4:\n\t"
 		HOP_LIVE_STAMP_COMMIT("2")
+		HOP_LIVE_FLAGS_RESTORE()
 		"movq	fs_save_r11(%rip), %r11\n\t"
 		"jmp	*fs_tramp_target(%rip)\n\t"
 	);
