@@ -60,5 +60,7 @@ out2=$(TREE="$TMP/tree" SERIES="$TMP/series" OVERLAY="$TMP/overlay" \
 	bash "$TOOL" --no-fetch 2>&1) && rc2=0 || rc2=$?
 echo "$out2" | grep -q '0001-good.patch level=already OK' \
 	|| { echo "FAIL: idempotent re-run not recognised"; exit 1; }
+# the bad patch is still bad, so the second run still exits non-zero
+[ "$rc2" != 0 ] || { echo "FAIL: exit 0 on an idempotent re-run with a failure"; exit 1; }
 
 echo "rotation_check_tool: one command names the failing file+hunk, and says CLEAN only when it is"

@@ -16,8 +16,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 C="$HERE/../kernel/overlay/arch/um/os-Windows/skas/stub_ctl.c"
 K="$HERE/../kernel/overlay/arch/um/os-Windows/console.c"
 
-grep -q 'file=? ' "$C" && grep -q 'off=0x%llx wanted=0x%x applied=0x%x pid=%d cmd=%d' "$C" \
-	|| { echo "FAIL: [view-prot] does not name the run/pid/cmd"; exit 1; }
+if ! grep -q 'file=? ' "$C" \
+	|| ! grep -q 'off=0x%llx wanted=0x%x applied=0x%x pid=%d cmd=%d' "$C"; then
+	echo "FAIL: [view-prot] does not name the run/pid/cmd"; exit 1
+fi
 grep -q 'off=0x%llx wanted=0x%x applied=0x%x pid=%d cmd=%d' "$C" \
 	|| { echo "FAIL: [view-prot] lacks off/pid/cmd"; exit 1; }
 grep -q 'uml_nt_fmap_off_of((int)c->pid, va, &foff)' "$C" \
