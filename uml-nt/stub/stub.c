@@ -215,10 +215,13 @@ static void exit_begin(const char *why, unsigned code)
 	/* S561: the [fault-addr] totals, on the way out. A run killed externally
 	 * never reaches here — that is why the exhaustion and distinct lines each
 	 * carry the suppressed count as well. */
-	if (fa_budget_engaged(&fa_b))
-		fprintf(stderr, "[fault-addr] total printed=%u distinct=%u "
-			"suppressed=%llu tid %lu\n", fa_b.printed, fa_b.distinct,
-			fa_b.suppressed, (unsigned long)GetCurrentThreadId());
+	if (fa_budget_engaged(&fa_b)) {
+		char fb[UML_NT_DIAG_CAP];
+
+		STUB_DIAG(fb, "[fault-addr] total printed=%u distinct=%u "
+			  "suppressed=%llu tid %lu\n", fa_b.printed, fa_b.distinct,
+			  fa_b.suppressed, (unsigned long)GetCurrentThreadId());
+	}
 	fprintf(stderr, "[exit-begin] pid %lu tid %lu why=%s code=%u "
 		"alive[watchdog=%ld census=%ld jobwatch=%ld vehwin=%ld]\n",
 		(unsigned long)GetCurrentProcessId(),
