@@ -543,6 +543,70 @@ int nt_con_deliver_marker_line(int dport)
 					 (unsigned)sizeof(mk) - 1);
 }
 
+/* M5.5b-2 (S564): the net gate's own line, delivered the way the marker is —
+ * one line, to the pid that owns the stage-3 gate, on its next park AFTER the
+ * marker. The line is the measurement: wget through the NAT (10.0.2.2 is the
+ * runner's loopback, M5.1d pattern) or an explicit failure marker. Nothing is fed
+ * when the lever is off, so M5.5b-1 is byte-for-byte unchanged. */
+static int g_net_pending;
+static int g_net_pid;
+static int g_net_done;
+
+int uml_nt_console_netgate_on(void)
+{
+	static int m = -1;
+
+	if (m >= 0)
+		return m;
+	m = uml_nt_boot_flag("uml_nt_netgate", 0);
+	os_info("[net-gate] lever uml_nt_netgate=%d\n", m);
+	return m;
+}
+
+void uml_nt_console_arm_net(int pid)
+{
+	if (!uml_nt_console_netgate_on() || g_net_done || g_net_pending)
+		return;
+	g_net_pending = 1;
+	g_net_pid = pid;
+	os_info("[net-gate] armed pid=%d (after the marker)\n", pid);
+}
+
+int uml_nt_console_net_pending(void)
+{
+	return g_net_pending && !g_net_done;
+}
+
+int uml_nt_console_net_target(void)
+{
+	return g_net_pid;
+}
+
+int uml_nt_console_deliver_net_now(int pid)
+{
+	static const char nl[] =
+		"wget -qO- http://10.0.2.2:19293/netok.txt >/dev/null "
+		"&& echo NET-GET-OK || echo NET-GET-FAIL\n";
+	struct tty_struct *wt;
+	int port;
+	unsigned n = (unsigned)sizeof(nl) - 1;
+
+	if (!g_net_pending || g_net_done || pid != g_net_pid || pid == 0)
+		return 0;
+	port = nt_con_pick_port();
+	wt = READ_ONCE(g_port[port].itty);
+	if (wt != NULL)
+		tty_ldisc_flush(wt);
+	(void)uml_nt_con_ring_push(&g_con_ring, (const unsigned char *)nl, n);
+	if (wt != NULL)
+		wake_up_interruptible(&wt->read_wait);
+	g_net_pending = 0;
+	g_net_done = 1;
+	os_info("[feed-stage] to=5 anchor=arm-gate-net pid=%d port=%d n=%u "
+		"line=wget-netok\n", pid, port, n);
+	return (int)n;
+}
+
 int uml_nt_console_deliver_marker_now(int pid)
 {
 	static const char mk[] = "echo LOGIN-OK\n";
@@ -617,6 +681,9 @@ int uml_nt_console_deliver_marker_now(int pid)
 	}
 	g_mk_done = 1;
 	g_mk_pending = 0;
+	/* M5.5b-2: the net line is the marker's sequel — armed here, delivered on
+	 * the next park of the same pid (uml_nt_console_deliver_net_now). */
+	uml_nt_console_arm_net(pid);
 	os_info("[feed-arm] pid=%d MARKER ports=%u bytes=%u first8="
 		"%c%c%c%c%c%c%c%c\n", pid, ports, inserted,
 		mk[0], mk[1], mk[2], mk[3], mk[4], mk[5], mk[6], mk[7]);

@@ -56,6 +56,14 @@ on:
         description: "append uml_nt_witness=0 (exonerate guest-visible witnesses)"
         type: boolean
         default: false
+      net:
+        description: "M5.5b-2 (S564): 1 = keep systemd-networkd + DHCP + deliver the wget line after the marker"
+        type: string
+        default: "0"
+      cloudinit:
+        description: "M5.5b-3 (S565): 1 = unmask the cloud-init units (needs D21 for python3.11)"
+        type: string
+        default: "0"
       ab:
         description: "S501 shell variant: 0 off, 1 bash --noprofile --norc, 2 /bin/sh -i"
         type: string
@@ -140,6 +148,8 @@ jobs:
       - name: Download base-debian-bookworm rootfs + mask cloud-init (D21 test-image rule)
         env:
           GH_TOKEN: ${{ github.token }}
+          NET_IN: ${{ inputs.net || '0' }}
+          CLOUDINIT_IN: ${{ inputs.cloudinit || '0' }}
         run: |
           # Newest NON-EXPIRED uml-base-debian-bookworm artifact via the
           # artifacts API (`gh run list --workflow` filters by the current
@@ -169,6 +179,10 @@ jobs:
           for unit in cloud-init.service cloud-init-local.service \
                       cloud-config.service cloud-final.service \
                       systemd-cloud-init.service; do
+            if [ "${CLOUDINIT_IN:-0}" = "1" ]; then
+              echo "[prep] cloudinit=1: keeping $unit"
+              continue
+            fi
             if [ -e "/mnt/m55a-rootfs/lib/systemd/system/$unit" ] \
                || [ -L "/mnt/m55a-rootfs/etc/systemd/system/$unit" ]; then
               sudo ln -sf /dev/null "/mnt/m55a-rootfs/etc/systemd/system/$unit"
@@ -180,7 +194,22 @@ jobs:
           # S426 minimal profile: keep systemd PID 1 and the console chain the
           # gate measures (getty@tty0 -> agetty -> /bin/login). Mask the rest:
           # 15-21 victims and the stall came from services, not from the engine.
+          # M5.5b-2 (S564): with net=1 the network daemon stays UNMASKED — the
+          # gate is "the shell can reach a server", so DHCP must come from the
+          # image's own stack, not from a hand-fed udhcpc.
+          NET="${NET_IN:-0}"
+          NET_MASK="systemd-resolved.service systemd-timesyncd.service"
+          if [ "$NET" = "1" ]; then
+            NET_MASK="systemd-resolved.service systemd-timesyncd.service"
+          fi
           MIN_MASK="systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service systemd-resolved.service systemd-timesyncd.service ssh.service ssh.socket sshd.service cron.service atd.service systemd-userdbd.service systemd-userdbd.socket systemd-homed.service systemd-machined.service ModemManager.service packagekit.service unattended-upgrades.service apt-daily.service apt-daily-upgrade.service man-db.service e2scrub_all.service"
+          if [ "$NET" = "1" ]; then
+            MIN_MASK=$(printf '%s' "$MIN_MASK" | sed 's/systemd-networkd.service //; s/systemd-networkd.socket //; s/systemd-networkd-wait-online.service //')
+          fi
+          # M5.5b-3 (S565): cloudinit=1 keeps the five cloud-init units.
+          if [ "${CLOUDINIT_IN:-0}" = "1" ]; then
+            echo "[prep] cloudinit=1 — cloud-init units stay unmasked (needs D21)"
+          fi
           MIN_N=0
           for unit in $MIN_MASK; do
             if [ -e "/mnt/m55a-rootfs/usr/lib/systemd/system/$unit" ] || [ -e "/mnt/m55a-rootfs/lib/systemd/system/$unit" ]; then
@@ -188,6 +217,27 @@ jobs:
               MIN_N=$((MIN_N + 1))
             fi
           done
+          # ---- M5.5b-2 (S564): the NAT network, written by the image, not by a feed.
+          # The vector device is the guest's eth; DHCP through it reaches the
+          # host's netstack (M5.1d: the gateway 10.0.2.2 NATs to the runner's
+          # loopback, where the referee's http.server listens).
+          sudo mkdir -p /mnt/m55a-rootfs/etc/systemd/network
+          printf '[Match]\nName=vec* en* eth*\n\n[Network]\nDHCP=yes\n' \
+            | sudo tee /mnt/m55a-rootfs/etc/systemd/network/10-nat.network >/dev/null
+          echo "[prep] net=$NET wrote /etc/systemd/network/10-nat.network"
+          # ---- M5.5b-3 (S565): a deterministic NoCloud seed, so cloud-init has
+          # something to find without a metadata server.
+          if [ "${CLOUDINIT_IN:-0}" = "1" ]; then
+            sudo mkdir -p /mnt/m55a-rootfs/var/lib/cloud/seed/nocloud-net \
+                          /mnt/m55a-rootfs/etc/cloud/cloud.cfg.d
+            printf 'instance-id: uml-nt-ci-1\nlocal-hostname: umlnt\n' \
+              | sudo tee /mnt/m55a-rootfs/var/lib/cloud/seed/nocloud-net/meta-data >/dev/null
+            printf '#cloud-config\nruncmd:\n  - sh -c \'echo CLOUD-INIT-OK > /dev/console\'\n' \
+              | sudo tee /mnt/m55a-rootfs/var/lib/cloud/seed/nocloud-net/user-data >/dev/null
+            printf 'datasource_list: [ NoCloud ]\n' \
+              | sudo tee /mnt/m55a-rootfs/etc/cloud/cloud.cfg.d/99-nocloud.cfg >/dev/null
+            echo "[prep] cloudinit=1 seed written (NoCloud, runcmd marker)"
+          fi
           sudo mkdir -p /mnt/m55a-rootfs/etc/systemd/journald.conf.d
           printf "[Journal]\nForwardToConsole=yes\nTTYPath=/dev/console\nMaxLevelConsole=info\n" | sudo tee /mnt/m55a-rootfs/etc/systemd/journald.conf.d/uml-nt-console.conf >/dev/null
           PROFILE_SHA=$(printf %s "$MIN_MASK" | sha256sum | cut -c1-12)
@@ -567,6 +617,20 @@ jobs:
           UML_NT_CENSUS: "1"
         run: |
           cd uml-nt/launcher
+          # M5.5b-2 (S564): the deterministic "internet" (M5.1d): an HTTP server
+          # ON the runner, reachable from the guest through the NAT gateway
+          # 10.0.2.2. The body is a fixed string, so the gate compares text, not
+          # the availability of anything external.
+          NET_ARG=""
+          NET_SRV_PID=""
+          if [ "${{ inputs.net || '0' }}" = "1" ]; then
+            mkdir -p srvroot
+            printf 'uml-nt-net-ok\n' > srvroot/netok.txt
+            python -m http.server 19293 --directory srvroot > http.log 2>&1 &
+            NET_SRV_PID=$!
+            NET_ARG="uml_nt_netgate=1"
+            echo "[net] http.server pid=$NET_SRV_PID port=19293 body=srvroot/netok.txt"
+          fi
           set +e
           # S472: 1500s (was 900). The login chain completes at ~840s, and the
           # marker needs bash's next read AFTER the push — at 900s the run was
@@ -676,6 +740,7 @@ jobs:
             "uml_nt_xw=${{ inputs.xw || '0' }}" \
             "uml_nt_viewprot=${{ inputs.viewprot || '1' }}" \
             "uml_nt_sweep=${{ inputs.sweep || '1' }}" \
+              ${NET_ARG:+$NET_ARG} \
               ${WITNESS_ARG:+$WITNESS_ARG} \
               ${PROBE_ARG:+$PROBE_ARG} \
               ${XSLEV_ARG:+$XSLEV_ARG} \
@@ -698,6 +763,13 @@ jobs:
             sleep 5
           done
           logman.exe stop umlnt -ets >/dev/null 2>&1 || true
+          # M5.5b-2 (S564): stop the deterministic server and keep its log — it is
+          # the second witness (did the request actually arrive?).
+          if [ -n "$NET_SRV_PID" ]; then
+            kill "$NET_SRV_PID" 2>/dev/null || true
+            echo "--- http.log (runner's server) ---"
+            cat http.log 2>/dev/null || true
+          fi
           # S531: THE EARLY-DEATH CLASS EATS EVERY MEASUREMENT, so it leaves a
           # fingerprint instead of a mystery: the tail of the attempt that died
           # is printed HERE (the job log is what a reader looks at first), and a
@@ -768,6 +840,40 @@ jobs:
           else
             echo "M5.5b-1 GATE MISS: no LOGIN-OK marker — login did not complete (termios/ioctl ENOSYS hunt likely, read the syscall table)"
             exit 1
+          fi
+          # ---- M5.5b-2 (S564): the shell has networking. The guest's own wget
+          # (delivered after the marker) reached the runner's HTTP server through
+          # the NAT and printed the verdict; the host's server log is the second
+          # witness, so "the guest printed OK" and "the request arrived" are
+          # separate facts.
+          if [ "${{ inputs.net || '0' }}" = "1" ]; then
+            if grep -q "^NET-GET-OK" systemd.log; then
+              echo "M5.5b-2 GATE OK: the login shell fetched netok.txt through the NAT"
+            else
+              echo "M5.5b-2 GATE MISS: no NET-GET-OK — networking did not come up in the guest (see [net-gate], [net-get], [net-link] witnesses and http.log)"
+              grep -E "\[net-(gate|get|link)\]" systemd.log | tail -5 || true
+              exit 1
+            fi
+            if grep -q "GET /netok.txt" http.log 2>/dev/null; then
+              echo "M5.5b-2 witness: the runner's server logged the request"
+            else
+              echo "M5.5b-2 GATE MISS: the guest printed OK but the server never logged the request (body from cache?)"
+              exit 1
+            fi
+            if grep -q "NET-GET-FAIL" systemd.log; then
+              echo "M5.5b-2 GATE MISS: the guest reported NET-GET-FAIL"
+              exit 1
+            fi
+          fi
+          # ---- M5.5b-3 (S565): cloud-init lives (needs D21). The marker is written
+          # by a NoCloud runcmd, so ds-identify + cloud-init-local + config all ran.
+          if [ "${{ inputs.cloudinit || '0' }}" = "1" ]; then
+            if grep -q "^CLOUD-INIT-OK" systemd.log; then
+              echo "M5.5b-3 GATE OK: cloud-init ran its runcmd (NoCloud)"
+            else
+              echo "M5.5b-3 GATE MISS: no CLOUD-INIT-OK — cloud-init did not reach runcmd (see [ci-exec] for the python3.11 span/D21 question)"
+              exit 1
+            fi
           fi
           # M5.5b close rule (Shelley, after the "green" 36984931372
           # died post-gate): a milestone-closing run may NOT die after
@@ -942,7 +1048,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: m55a-systemd-log-${{ github.run_id }}
-          path: uml-nt/launcher/systemd.log
+          # M5.5b-2 (S564): the runner's own HTTP log travels too — it is the
+          # second witness that the guest's request actually arrived.
+          path: |
+            uml-nt/launcher/systemd.log
+            uml-nt/launcher/http.log
 
       - name: Collect stub self-snapshots from %TEMP% (Windows temp, not runner.temp)
         if: always()

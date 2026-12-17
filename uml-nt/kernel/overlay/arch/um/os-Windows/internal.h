@@ -130,6 +130,13 @@ extern int uml_nt_hup_from_pid;
 extern int uml_nt_hup_to_pid;
 extern char uml_nt_hup_from_comm[16];
 void uml_nt_console_deliver_marker(int pid);
+/* M5.5b-2 (S564): the net gate's line, armed by the marker and delivered on the
+ * shell's next park; the lever is uml_nt_netgate=1 (default 0). */
+int uml_nt_console_netgate_on(void);
+void uml_nt_console_arm_net(int pid);
+int uml_nt_console_net_pending(void);
+int uml_nt_console_net_target(void);
+int uml_nt_console_deliver_net_now(int pid);
 void *uml_nt_console_port_itty(int port);
 int uml_nt_console_flush_port(int dport);
 int uml_nt_console_flush_all(int dport);

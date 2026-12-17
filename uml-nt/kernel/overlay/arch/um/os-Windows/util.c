@@ -178,11 +178,26 @@ static void feed_gate_sink(const char *s, unsigned int n)
 	 * state says. */
 	/* S460: the gate is complete when the marker comes back from the guest.
 	 * One line, once, so the milestone is greppable in the log itself. */
+	static int g_net_ok_seen, g_net_fail_seen;
+
 	if (src == 0 && n > 0 && !g_login_ok_seen &&
 	    uml_nt_feed_find(s, n, "LOGIN-OK")) {
 		g_login_ok_seen = 1;
 		os_info("[LOGIN-OK] guest printed the marker (stage=%d)\n",
 			uml_nt_console_gate.stage);
+	}
+	/* M5.5b-2 (S564): the net gate's verdict, named by the guest itself. One
+	 * line either way, so "the shell could not reach the server" and "the
+	 * shell never ran the command" are different lines. */
+	if (src == 0 && n > 0 && !g_net_ok_seen &&
+	    uml_nt_feed_find(s, n, "NET-GET-OK")) {
+		g_net_ok_seen = 1;
+		os_info("[net-get] ok=1\n");
+	}
+	if (src == 0 && n > 0 && !g_net_fail_seen &&
+	    uml_nt_feed_find(s, n, "NET-GET-FAIL")) {
+		g_net_fail_seen = 1;
+		os_info("[net-get] ok=0\n");
 	}
 	if (src == 0 && n > 0 &&
 	    (s[n - 1] == ':' || uml_nt_feed_find(s, n, "logi")))

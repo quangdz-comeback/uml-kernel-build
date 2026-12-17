@@ -12228,6 +12228,11 @@ static int serve_conn(struct uml_nt_stub_conn *c)
 				/* S481: deliver here, guarded inside, and never
 				 * through a path that a stale pid could win. */
 				(void)uml_nt_console_deliver_marker_now((int)c->pid);
+			} else if (parked && uml_nt_console_net_pending() &&
+				   uml_nt_console_net_target() == (int)c->pid) {
+				/* M5.5b-2 (S564): the marker is done; this park is
+				 * where the shell can take the next command. */
+				(void)uml_nt_console_deliver_net_now((int)c->pid);
 			} else if (!parked && g_arm_gate_n < 64) {
 				g_arm_gate_n++;
 				os_info("[arm-gate] pid=%d nr=%llu stage=%d "

@@ -221,6 +221,8 @@ jobs:
           bash uml-nt/tests/test_prot_span_behaviour.sh
           # S562/D31: a partial span gets no record, not a narrower prot.
           bash uml-nt/tests/test_partial_span_d31.sh
+          # S564/M5.5b-2: the net gate measures a real fetch and is off by default.
+          bash uml-nt/tests/test_m55b2_net_gate.sh
           # S550: found-vs-patched is a line, and init's ring is written.
           bash uml-nt/tests/test_sweep_counts_and_ring_site.sh
           # S551: the sweep re-anchors at page boundaries and never abandons.
@@ -395,6 +397,7 @@ jobs:
             uml-nt/tests/test_sc_tail_image_conn.sh \
             uml-nt/tests/test_prot_span_behaviour.sh \
             uml-nt/tests/test_partial_span_d31.sh \
+            uml-nt/tests/test_m55b2_net_gate.sh \
             uml-nt/tests/test_sweep_counts_and_ring_site.sh \
             uml-nt/tests/test_sweep_page_anchor.sh \
             uml-nt/tests/test_sc_write_bytes.sh \
