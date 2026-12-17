@@ -146,6 +146,8 @@ jobs:
           bash uml-nt/tests/test_execpt.sh
           # S558: a reused slot never lends ELF segments to a non-ELF map.
           bash uml-nt/tests/test_fmap_reuse.sh
+          # S558: the disabled heap witness does not arm, and says it is off.
+          bash uml-nt/tests/test_kheap_witness_gate.sh
           # S558: every guest VFS syscall enters its table with IRQs enabled.
           bash uml-nt/tests/test_syscall_irqs_on.sh
           # S516: the guest's bytes next to the FILE's bytes at the same offset.
@@ -363,6 +365,7 @@ jobs:
             uml-nt/tests/test_bad_trap.sh \
             uml-nt/tests/test_execpt.sh \
             uml-nt/tests/test_fmap_reuse.sh \
+            uml-nt/tests/test_kheap_witness_gate.sh \
             uml-nt/tests/test_syscall_irqs_on.sh \
             uml-nt/tests/test_file_content.sh \
             uml-nt/tests/test_conn_audit.sh \
