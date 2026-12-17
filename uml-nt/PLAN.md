@@ -122,3 +122,27 @@ Luật (áp cho **mọi** gate đọc log dùng chung — host + guest + stub):
 2. phải **bỏ qua các dòng `[tag]`** do mình in (`grep -v '^\['`);
 3. và khi một gate đỏ >1 run, **đọc log thật** trước khi nghi kernel: câu hỏi đầu tiên là
    "gate này có thể đỏ vì chính gate không?".
+
+### 6.2 Shellcheck của CI không phải shellcheck của máy này (S564)
+
+- ubuntu-24.04 (runner) dùng **ShellCheck 0.9.0**; máy này có **0.11.0**.
+- 0.9.0 báo `SC2015` trên `[ -n A ] && [ -n B ] && [ A -lt B ] || { FAIL }` mà 0.11.0 **không** báo
+  ⇒ local "xanh" không có nghĩa CI xanh. Bảy finding như vậy chỉ CI thấy (`fc6e376`).
+- Cách kiểm đúng: tải đúng bản và chạy **đúng list** của workflow:
+  ```
+  curl -sL -o sc090.tar.xz https://github.com/koalaman/shellcheck/releases/download/v0.9.0/shellcheck-v0.9.0.linux.x86_64.tar.xz
+  tar -xJf sc090.tar.xz
+  # thay `shellcheck` trong lệnh lint bằng ./shellcheck-v0.9.0/shellcheck
+  ```
+  Negative control đã làm: 0.9.0 trên cây chưa sửa ⇒ 7 `SC2015`, rc=1; sau khi sửa ⇒ 0, rc=0.
+- Luật: **pin version của tool trong gate** — hoặc chạy đúng bản CI dùng; một lint "xanh local" không
+  phải bằng chứng.
+
+### 6.3 Một bước CI bị che là một bước chưa từng được đo (S564)
+
+`Lint shell` **chưa từng chạy** trước `27042c8`: unit test đỏ sớm hơn ở mọi run, nên lint không bao
+giờ tới lượt. Nó đỏ 7+ finding ngay khi lần đầu được chạy.
+
+Luật: khi sửa một bước CI, **kiểm các bước sau nó** cũng chạy (đừng để một bước đỏ che ba bước xanh
+giả); và khi một bước "luôn xanh", xác nhận nó **thực sự đã chạy** (có log riêng), chứ không chỉ
+"không thấy đỏ".
