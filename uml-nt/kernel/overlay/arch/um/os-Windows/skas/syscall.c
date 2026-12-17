@@ -1271,6 +1271,11 @@ static unsigned int uml_nt_inspect_ro_prefix(struct file *f,
 	return ro_runs;
 }
 
+static int current_pid_for_log(void)
+{
+	return uml_nt_sig_task_pid();
+}
+
 int uml_nt_fcache_reclaim_one(void)
 {
 	struct uml_nt_phys *ph = g_fcache_ph;
@@ -1318,7 +1323,21 @@ int uml_nt_fcache_reclaim_one(void)
 	{
 		struct uml_nt_fcache_entry *e = &g_fcache[best];
 		unsigned int k, r;
+		static int reclaim_n;
 
+		if (reclaim_n++ < 16) {
+			os_info("[fcache-reclaim] ino=%lu fsize=%llu ro_runs=%u "
+				"pid=%d — reclaiming a chunk (refs==1 and "
+				"unmapped)\n", e->ino, e->fsize, e->ro_runs,
+				(int)current_pid_for_log());
+			for (k = 0; k < e->nchunks && reclaim_n < 16; k++)
+				os_info("[fcache-reclaim]   chunk[%u] run=0x%llx "
+					"nruns=%u refs=%d\n", k,
+					e->chunks[k].run_off,
+					e->chunks[k].nruns,
+					uml_nt_phys_refs(ph, (long long)
+						e->chunks[k].run_off));
+		}
 		e->used = 0;
 		for (k = 0; k < e->nchunks; k++) {
 			unsigned long long sp = e->chunks[k].run_off;

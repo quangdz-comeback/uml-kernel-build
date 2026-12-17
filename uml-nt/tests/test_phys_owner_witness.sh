@@ -18,6 +18,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 C="$HERE/../kernel/overlay/arch/um/os-Windows/skas/stub_ctl.c"
+S="$HERE/../kernel/overlay/arch/um/os-Windows/skas/syscall.c"
 V="$HERE/../kernel/overlay/arch/um/os-Windows/skas/vma.c"
 fails=0
 
@@ -50,6 +51,19 @@ grep -q 'uml_nt_file_content_proof((void \*)c, rip, "death-page")' "$C" \
 # the mm-drop path itself is unchanged in kind: still one unref per VMA
 grep -q 'span_unref_for(ph, &mm->vma\[i\], owner)' "$V" \
 	|| { echo "FAIL: the drop no longer unrefs per VMA"; fails=$((fails+1)); }
+
+
+# (f) S564f: park and free had ONE shared budget of 64 — reached at line 5669 of a
+#     67k-line run, so every later free printed nothing and "not seen" was read as
+#     "did not happen" (wrong twice). Free now has its own budget, and the
+#     live-mapping report is reached even when the print is budgeted out.
+grep -q 'static int n_free_log;' "$C" || { echo "FAIL: free has no budget of its own"; fails=$((fails+1)); }
+grep -q '(is_free ? ++n_free_log : ++n_park_log) <=' "$C" \
+	|| { echo "FAIL: park and free still share one counter"; fails=$((fails+1)); }
+awk '/if \(owner != \(const void \*\)0\)/,/return;/' "$C" | grep -q 'uml_nt_phys_owner_report' \
+	|| { echo "FAIL: the owner report is skipped on the tagged (owner!=NULL) path"; fails=$((fails+1)); }
+grep -q '\[fcache-reclaim\] ino=%lu fsize=%llu ro_runs=%u' "$S" \
+	|| { echo "FAIL: no [fcache-reclaim] line"; fails=$((fails+1)); }
 
 echo "phys_owner_witness: $([ "$fails" = 0 ] && echo 'all ok' || echo FAIL)"
 [ "$fails" = 0 ]

@@ -12945,24 +12945,38 @@ void uml_nt_phys_owner_report(long long off, int nruns, int refs, int *budget)
 void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
 			   int refs, const void *owner)
 {
-	static int n_phys_log;
-	int normal = (strcmp(kind, "park") == 0 ||
-		      strcmp(kind, "free") == 0);
+	/* S564f: PARK AND FREE HAD ONE SHARED BUDGET OF 64. The log reached 64 at
+	 * line 5669 of a 67,426-line run, so every later free — including the one
+	 * that would have explained the dying page — printed NOTHING. "not seen"
+	 * was taken for "did not happen", and that inference was wrong twice.
+	 *
+	 * Free now has its own budget (256) and, more importantly, ALWAYS reaches
+	 * the live-mapping report: that report is what tells a clean release from
+	 * a run going back to the pool while another conn still translates into
+	 * it. The report is self-capped; the print may budget, the check may not. */
+	static int n_phys_log;		/* non-park/free kinds */
+	static int n_park_log;
+	static int n_free_log;
+	int is_free = (strcmp(kind, "free") == 0);
+	int normal = (strcmp(kind, "park") == 0 || is_free);
 
-	/* The tag identity = the mis-tag witness (the prior hunt
-	 * round's ask): a park/free whose owner is NOT the conn
-	 * whose mm still maps the run = the free-while-mapped
-	 * alias reborn. Print the owner's PID, not a bare tag. */
 	if (owner != (const void *)0) {
-		if (!normal || ++n_phys_log <= 64)
+		if (!normal || (is_free ? ++n_free_log : ++n_park_log) <=
+		    (is_free ? 256 : 64))
 			os_info("[phys] %s off=0x%llx runs=%d refs=%d "
 				"owner=pid %lu\n", kind,
 				(unsigned long long)off, nruns, refs,
 				(unsigned long)((const struct uml_nt_stub_conn *)
 						owner)->pid);
+		if (is_free) {
+			static int owner_n2;
+
+			uml_nt_phys_owner_report(off, nruns, refs, &owner_n2);
+		}
 		return;
 	}
-	if (!normal || ++n_phys_log <= 64)
+	if (!normal || (is_free ? ++n_free_log : ++n_park_log) <=
+	    (is_free ? 256 : 64))
 		os_info("[phys] %s off=0x%llx runs=%d refs=%d owner=none\n",
 			kind, (unsigned long long)off, nruns, refs);
 	/* S564c (b/d): a run going back to the pool while a LIVE conn still
@@ -12970,20 +12984,11 @@ void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
 	 * pool may hand those pages to another file. Name the conns and the
 	 * file each of them believes is there. Capped: this is a red alert,
 	 * not a feed. */
-	if (strcmp(kind, "free") == 0) {
+	if (is_free) {
 		static int owner_n;
 
 		uml_nt_phys_owner_report(off, nruns, refs, &owner_n);
 	}
-	/* WRITER-HUNT (M5.6a) run 36984940632: the rot generation
-	 * chain (heap piece <- cowcopy dst <- recycled run) says a
-	 * live conn's drop was PARKED under a FOREIGN tag — the D22
-	 * drop_owner is TABLE-GLOBAL and the table is SHARED between
-	 * forked conns: a dying child's teardown window mis-tags
-	 * every sharer's drop and its settle frees their blocks
-	 * early (free-while-mapped reborn). The tag identity on the
-	 * line = the mis-tag's witness: park owner must be the
-	 * dropping conn's OWN teardown, nobody else's. */
 	if (nruns > 0 && (strcmp(kind, "park") == 0 ||
 			  strcmp(kind, "free") == 0 ||
 			  strcmp(kind, "park-spill") == 0))

@@ -677,3 +677,24 @@ một conn khác refill file của nó vào đúng run mà cache chunk của lib
 
 `uml_nt_ans_free_live` (D35) vẫn giữ bản sửa so-**run**; 564d xác nhận 189 dòng cũ là dương tính giả
 xuyên-mm (hàm duyệt mọi conn, không so `c->mm`).
+
+### D37 (2026-12-16, S564f) — "không thấy" không phải "không xảy ra": budget dùng chung đã che mất free
+`uml_nt_phys_event_log()` in `[phys] park/free` **chỉ khi** `++n_phys_log <= 64`, và park với free
+**dùng chung một bộ đếm**. Log chạm 64 ngay **dòng 5669** của run 67.426 dòng, còn death ở **dòng
+~66760** ⇒ mọi free sau đó **không in gì**. Vì vậy kết luận "không có `[phys] free` cho run
+0x1a00000/0x1ad0000 ⇒ pool không free nó" là **vô giá trị** — nó là kết luận từ một instrument đã
+câm, không phải từ một phép đo.
+
+**Quyết:**
+- `free` có **budget riêng** (256) tách khỏi `park` (64).
+- Và quan trọng hơn: **kiểm tra không được budget hoá**. `[phys-owner]` (run về pool mà vẫn có conn
+  dịch vào) phải chạy trên **cả hai** đường (owner có tag và `owner=none`) — trước đó đường
+  `owner != NULL` `return` sớm và bỏ qua nó.
+- `[fcache-reclaim]` in `ino/fsize/ro_runs/pid` + từng `chunk[k] run/nruns/refs` (cap 16) — để
+  "reclaim lấy run đang được VMA sống giữ" hoặc sống hoặc chết bằng số.
+
+**Số đo run 565 (`9db1011`, referee `50135735957`, để tham chiếu):** 67.426 dòng; `LOGIN-OK` dòng
+59.642; D33b chạy (`[stub-death] … do_exit` rồi `Attempted to kill init! exitcode=0x00001d00`); PREP
+PASS; `[file-content] tag=death file=libc.so.6 offset=0xd3a96 file16=libc[0xd3a96]
+guest16=libmount[0x53a96] verdict=MISMATCH` ⇒ run **0x1ad0000** giữ nội dung `libmount[0x50000..]`
+(dời đúng `0x3a96` trong run, cùng in-run offset với `0xd3a96`).
