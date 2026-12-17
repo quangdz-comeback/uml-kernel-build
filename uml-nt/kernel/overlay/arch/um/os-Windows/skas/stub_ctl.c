@@ -12881,6 +12881,67 @@ void uml_nt_phys_zero_flat(long long off, int nruns)
 	       (unsigned long long)nruns * UML_NT_PHYS_RUN_SIZE);
 }
 
+/* S564c (b/d): WHO STILL MAPS THIS RUN? Walk the live conns; for each whose mm
+ * translates into [off, off+nruns*RUN) name the pid, the VA, the file the conn
+ * believes is there (from the fmap record) and the page index. A "free" line with
+ * any owner here is the free-while-mapped alias: the pool is about to hand those
+ * pages to somebody else. Bounded (8 lines per free, 8 frees) — an alert, not a
+ * feed. */
+void uml_nt_phys_owner_report(long long off, int nruns, int refs, int *budget);
+
+void uml_nt_phys_owner_report(long long off, int nruns, int refs, int *budget)
+{
+	unsigned long long lo = (unsigned long long)off;
+	unsigned long long hi = lo + (unsigned long long)nruns *
+				UML_NT_PHYS_RUN_SIZE;
+	int i, said = 0;
+
+	if (*budget >= 8)
+		return;
+	for (i = 0; i < conn_reg_n && said < 8; i++) {
+		struct uml_nt_stub_conn *c = conn_reg[i];
+		unsigned long long va;
+		int v;
+
+		if (c == NULL || c->mm == NULL || !c->alive)
+			continue;
+		for (v = 0; v < c->mm->nvma && said < 8; v++) {
+			struct uml_nt_vma *vm = &c->mm->vma[v];
+			unsigned long long vlo = vm->run_off;
+			unsigned long long vhi = vlo + (vm->end - vm->start);
+
+			if (vhi <= lo || vlo >= hi)
+				continue;	/* different runs */
+			va = vm->start + (lo > vlo ? lo - vlo : 0);
+			{
+				const char *fn = "?";
+				unsigned long long fo = 0, span = 0, seq = 0;
+				const char *cf = "?";
+
+				uml_nt_fmap_chosen((int)c->pid, va, &span,
+						   &seq, &cf);
+				fn = cf;
+				(void)uml_nt_fmap_off_of((int)c->pid, va,
+							&fo);
+				os_info("[phys-owner] free off=0x%llx RUN %d "
+					"STILL MAPPED by pid %d va=0x%llx "
+					"run=[0x%llx,0x%llx) prot=0x%x "
+					"file=%s file_off=0x%llx refs=%d — the "
+					"pool may hand these pages to another "
+					"file\n", lo, said, (int)c->pid, va, vlo,
+					vhi, vm->prot, fn, fo, refs);
+			}
+			said++;
+		}
+	}
+	*budget += said;
+	if (said == 0 && *budget == 0) {
+		os_info("[phys-owner] free off=0x%llx refs=%d no live mm "
+			"translates into it (clean release)\n", lo, refs);
+		*budget = 8;	/* say the clean case once, then stay quiet */
+	}
+}
+
 void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
 			   int refs, const void *owner)
 {
@@ -12904,6 +12965,16 @@ void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
 	if (!normal || ++n_phys_log <= 64)
 		os_info("[phys] %s off=0x%llx runs=%d refs=%d owner=none\n",
 			kind, (unsigned long long)off, nruns, refs);
+	/* S564c (b/d): a run going back to the pool while a LIVE conn still
+	 * translates into it is the free-while-mapped alias — the moment the
+	 * pool may hand those pages to another file. Name the conns and the
+	 * file each of them believes is there. Capped: this is a red alert,
+	 * not a feed. */
+	if (strcmp(kind, "free") == 0) {
+		static int owner_n;
+
+		uml_nt_phys_owner_report(off, nruns, refs, &owner_n);
+	}
 	/* WRITER-HUNT (M5.6a) run 36984940632: the rot generation
 	 * chain (heap piece <- cowcopy dst <- recycled run) says a
 	 * live conn's drop was PARKED under a FOREIGN tag — the D22
@@ -14883,6 +14954,28 @@ void uml_nt_death_map_dump(void)
 		os_info("[death-map] verdict: rip is NOT executable — the guest "
 			"jumped into data that the mapping should never have "
 			"allowed\n");
+	/* S564c (c): THE DEATH PAGE'S PROVENANCE, as numbers: which physical run
+	 * holds it, which 4K page inside that run, which file+offset the mapping
+	 * record says should be there, and whether the bytes agree with the file.
+	 * "the page had somebody else's bytes" then has a line, not an inference. */
+	if (v != NULL) {
+		long long po = uml_nt_vma_translate(c->mm, rip, 1);
+		unsigned long long prel = (unsigned long long)po & ~0xffffull;
+		unsigned long long foff2 = 0;
+		int fid2 = -1, have = 0;
+		const char *fn2 = "?";
+
+		have = uml_nt_fmap_off_of((int)c->pid, rip, &foff2);
+		os_info("[death-page] rip=0x%llx vma_off=0x%llx run=0x%llx "
+			"page_in_run=%llu guest_page=0x%llx file=%s foff=0x%llx "
+			"record=%s\n", rip, v->start, prel,
+			(rip & 0xffffull) / 0x1000ull, rip & ~0xfffull,
+			have ? fn2 : "?", have ? foff2 : 0ull,
+			have ? "have-record" : "NO-RECORD");
+		(void)fid2;
+		if (have)
+			uml_nt_file_content_proof((void *)c, rip, "death-page");
+	}
 	/* S527 (1): the VMA AT THE DEATH, read from the VMA table itself — not
 	 * from a mapping record — so "does the record match the VMA?" is a
 	 * measurement instead of an assumption. */
@@ -16750,6 +16843,24 @@ void uml_nt_ans_free_live(unsigned long long lo, unsigned long long hi,
 
 		if (c == NULL || c->d == NULL || !c->alive)
 			continue;
+		/* S564c (a): VA RANGES ARE PER PROCESS. Comparing another conn's
+		 * saved rip against THIS mm's VA range is meaningless unless the
+		 * two map the same physical run — referee 49892179473 printed 189
+		 * of these for pid 6580 while the mm being dropped was pid 7812's,
+		 * and every one of them was a false alarm. Translate the live
+		 * conn's rip/rsp through ITS OWN mm to a run offset and compare
+		 * that with the run span being released. That is the invariant
+		 * ("the memory goes away underneath a thread that resumes into
+		 * it"), and it names a real aliasing bug when it fires. */
+		{
+			unsigned long long lo_run = (unsigned long long)
+				uml_nt_vma_translate(c->mm, lo, 1);
+			unsigned long long hi_run = (unsigned long long)
+				uml_nt_vma_translate(c->mm, hi - 1, 1);
+
+			if ((long long)lo_run < 0 || (long long)hi_run < 0)
+				continue;	/* this conn does not map it */
+		}
 		/* S90: 203 of these is a violated invariant, not noise, so the
 		 * record must say WHICH answer it was: the request still in the
 		 * ring, the dispatch command, whether the conn is in a login

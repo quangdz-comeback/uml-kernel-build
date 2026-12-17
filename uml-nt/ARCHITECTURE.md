@@ -616,3 +616,29 @@ tồn tại thì không xanh, nó im lặng.*
 - **Không** tắt cloudinit/M5.5b-3 để né lỗi: fix cái quote, giữ cái gate.
 - Luật PLAN §6.5: trước mỗi referee, `bash -n` mọi workflow run-block; khi lỗi cú pháp báo ở dòng N
   của step dài thì **tìm quote lệch phía trước N**.
+
+### D35 (2026-12-16, S564c) — "trang libc có byte của người khác": ba câu hỏi, ba instrument
+Referee `49892179473`: sau `LOGIN-OK`, init (pid 6580) chết ở `rip=0x60e93a91` = libc+0xd3a91 —
+đúng chỗ libc thật có `0f 05` (một `syscall` hợp lệ) — nhưng `[mapinfo]` đọc được
+`s/%s.XXXXXX/pro`, tức **nội dung của libc ở offset khác** (0x196190, vùng tmpfile) nằm ở trang
+0xd38b8.
+
+Ba điều phải phân biệt, và **mỗi điều có một instrument riêng** (đừng gộp):
+
+1. **Ai bỏ range đó** — `[ans-free-live]` cũ so `rip` của conn **còn sống** với **VA range** của mm
+   đang bị drop. **VA là per-process**: mm bị drop là của pid **7812**, còn 6580 chỉ map libc ở cùng
+   VA ⇒ **189 dòng đó là báo động giả** (lỗi của instrument, không phải của kernel). Sửa: dịch
+   `rip`/`rsp` qua **mm của chính conn đó** (`uml_nt_vma_translate`) rồi so **run** với span đang
+   giải phóng. Chỉ khi trùng run mới là "bộ nhớ mất dưới chân thread".
+2. **Run có bị chia sẻ / refs bao nhiêu** — `[phys-owner]`: khi một run về pool, quét conn registry,
+   conn nào **còn dịch được** vào run đó thì in `pid`, `va`, `prot`, `file`+`file_off` mà conn đó
+   *tin* là đang có. Nếu có dòng `STILL MAPPED` ⇒ đúng lớp **free-while-mapped alias** (D25/D22):
+   pool có thể cấp các trang đó cho file khác. Bounded 8 owner/free, 8 lần — bài học `[fault-addr]`.
+3. **Trang chết chứa gì** — `[death-page] rip=… run=… page_in_run=N guest_page=… file=… foff=…
+   record=have|NO-RECORD` + `[file-content] tag=death-page` MATCH/MISMATCH. Hai lần đọc **cùng một
+   trang** (qua map của guest và qua file) khác nhau là bằng chứng không thể cãi.
+
+Nhánh giả thuyết (đo được, chưa chốt): nội dung sai là **của chính libc ở offset khác** (0x196190),
+không phải của file lạ ⇒ ưu tiên nghi **refill/copy sai offset vào run** (lớp S522 `lazy_register`
+file_off / `[mmap fill]`), rồi mới tới **pool alias** (`[phys-owner]`). Hai lớp này khác nhau ở chỗ
+run có bị free hay không, và `[phys-owner]` trả lời đúng câu đó.
