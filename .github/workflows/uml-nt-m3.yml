@@ -763,7 +763,12 @@ jobs:
           grep -q "mmap exec sweep.*syscall(s) patched (D20)" glibc.log || { echo "the libc text segment was never swept at map time (D20 exec-sweep hook broken?)"; exit 1; }
           grep -q "arch_prctl(SET_FS" glibc.log || { echo "ld.so never set its TLS (startup stopped before TLS init? see [syscall] ENOSYS lines)"; exit 1; }
           grep -q "Attempted to kill init! exitcode=0x00000000" glibc.log || { echo "/bin/true did not exit 0 (glibc startup failed mid-way? see the error lines + [syscall] ENOSYS lines in the log)"; exit 1; }
-          grep -q "cannot\|error while loading" glibc.log && { echo "the glibc loader reported failure"; exit 1; }
+          # ld.so's own failure lines. NOT a bare "cannot": the stub prints
+          # "[view-prot] union-xw=1 why=cannot-split" into the same log, so a
+          # substring grep for "cannot" fails this gate on a healthy boot (it did,
+          # for a day). Match the loader's wording, and exclude our own lines.
+          grep -v '^\[' glibc.log | grep -qE 'error while loading shared libraries|cannot open shared object file|symbol lookup error|version .GLIBC_[0-9.]+. not found' \
+            && { echo "the glibc loader reported failure"; exit 1; }
           echo "M5.4 C2 NATIVE GLIBC OK: ld-linux + libc.so.6 through the file-backed mmap + D20 sweep + TLS, /bin/true exit 0"
 
       # Shelley (vận hành): the real-machine user needs a matching-
