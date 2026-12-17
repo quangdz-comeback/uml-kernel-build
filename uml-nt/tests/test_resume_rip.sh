@@ -35,8 +35,9 @@ TMP=$(mktemp); trap 'rm -f "$TMP"' EXIT
 awk '/int uml_nt_pump_conn\(/,/^}/' "$C" > "$TMP"
 RR=$(grep -n 'c->last_resume_rip = ' "$TMP" | head -1 | cut -d: -f1)
 RL=$(grep -n 'NtSetEvent(c->evt_out' "$TMP" | head -1 | cut -d: -f1)
-[ -n "$RR" ] && [ -n "$RL" ] && [ "$RR" -lt "$RL" ] \
-	|| { echo "FAIL: the resume rip is recorded after the release ($RR/$RL)"; exit 1; }
+if ! { [ -n "$RR" ] && [ -n "$RL" ] && [ "$RR" -lt "$RL" ]; }; then
+	echo "FAIL: the resume rip is recorded after the release ($RR/$RL)"; exit 1
+fi
 
 # ---- 2. the death verdict ---------------------------------------------
 grep -q '\[resume-rip\] last=0x%llx' "$P" || { echo "FAIL: no [resume-rip]"; exit 1; }

@@ -41,8 +41,9 @@ D=$(awk -v s="$SR" 'NR>s && /ctx = c->smp_ctx;/ {print NR; exit}' "$C")
 # conn_live must precede ANY field read (c->smp_ctx); the view guard must
 # precede the first use of the VIEW (c->d), which may be later.
 D2=$(awk -v s="$SR" 'NR>s && /c->d/ {print NR; exit}' "$C")
-[ -n "$F" ] && [ -n "$D" ] && [ -n "$V" ] && [ "$F" -lt "$D" ] && [ "$V" -le "$D2" ] \
-	|| { echo "FAIL: the reader touches fields before the guards ($F/$V/$D/$D2)"; exit 1; }
+if ! { [ -n "$F" ] && [ -n "$D" ] && [ -n "$V" ] && [ "$F" -lt "$D" ] && [ "$V" -le "$D2" ]; }; then
+	echo "FAIL: the reader touches fields before the guards ($F/$V/$D/$D2)"; exit 1
+fi
 grep -q '\[sample-guard\] stale conn %px' "$C" \
 	|| { echo "FAIL: a refused conn is not named"; exit 1; }
 grep -q '\[sample-guard\] conn %lu: view not live' "$C" \

@@ -59,8 +59,9 @@ TMP=$(mktemp); trap 'rm -f "$TMP"' EXIT
 awk '/int uml_nt_pump_conn\(/,/^}/' "$C" > "$TMP"
 BT=$(grep -n '\[bad-trap\] seq=' "$TMP" | head -1 | cut -d: -f1)
 RL=$(grep -n 'NtSetEvent(c->evt_out' "$TMP" | head -1 | cut -d: -f1)
-[ -n "$BT" ] && [ -n "$RL" ] && [ "$BT" -lt "$RL" ] \
-	|| { echo "FAIL: [bad-trap] does not run before the release ($BT/$RL)"; exit 1; }
+if ! { [ -n "$BT" ] && [ -n "$RL" ] && [ "$BT" -lt "$RL" ]; }; then
+	echo "FAIL: [bad-trap] does not run before the release ($BT/$RL)"; exit 1
+fi
 
 # ---- 4. keep 508/509/510 and dhyg=0 ------------------------------------
 grep -q 'uml_nt_conn_registered(o)' "$C" || { echo "FAIL: stale-conn guard gone"; exit 1; }

@@ -98,8 +98,9 @@ grep -q 'uml_nt_fmap_inherit(g_fmap_parent_pid, (int)c->pid);' "$O/skas/mmctx.c"
 # drop must precede inherit (a reused pid must not inherit stale records)
 D=$(grep -n 'uml_nt_fmap_drop_pid((int)c->pid);' "$O/skas/mmctx.c" | head -1 | cut -d: -f1)
 I=$(grep -n 'uml_nt_fmap_inherit(g_fmap_parent_pid' "$O/skas/mmctx.c" | head -1 | cut -d: -f1)
-[ -n "$D" ] && [ -n "$I" ] && [ "$D" -lt "$I" ] \
-	|| { echo "FAIL: inherit runs before the drop ($D/$I)"; exit 1; }
+if ! { [ -n "$D" ] && [ -n "$I" ] && [ "$D" -lt "$I" ]; }; then
+	echo "FAIL: inherit runs before the drop ($D/$I)"; exit 1
+fi
 # the record rule: narrowest span, then newest seq
 # S520 replaced "narrowest span" with "newest seq" — a later mapping owns the byte
 grep -q 'if (best == NULL || m->seq > best->seq)' "$S" \

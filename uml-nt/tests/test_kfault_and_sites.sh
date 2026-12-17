@@ -42,8 +42,9 @@ grep -q 'if (!uml_nt_conn_registered(o))' "$C" \
 	|| { echo "FAIL: the spin scan never asks"; exit 1; }
 SG=$(grep -n 'if (!uml_nt_conn_registered(o))' "$C" | head -1 | cut -d: -f1)
 FIRST=$(grep -n 'o->thread == NULL' "$C" | head -1 | cut -d: -f1)
-[ -n "$SG" ] && [ -n "$FIRST" ] && [ "$SG" -lt "$FIRST" ] \
-	|| { echo "FAIL: the guard comes after the first dereference ($SG/$FIRST)"; exit 1; }
+if ! { [ -n "$SG" ] && [ -n "$FIRST" ] && [ "$SG" -lt "$FIRST" ]; }; then
+	echo "FAIL: the guard comes after the first dereference ($SG/$FIRST)"; exit 1
+fi
 grep -q '\[spin-guard\] stale conn ptr' "$C" \
 	|| { echo "FAIL: a skipped stale conn is not named"; exit 1; }
 # and the SECOND stale pointer the sampler reads: the stub view (d)
@@ -51,8 +52,9 @@ grep -q 'if (!uml_nt_stub_view_ok(o->d))' "$C" \
 	|| { echo "FAIL: the sampler reads d without checking the view"; exit 1; }
 VS=$(grep -n 'uml_nt_stub_view_ok(o->d)' "$C" | head -1 | cut -d: -f1)
 FD=$(grep -n 'o->d->stub_sp_base\|o->req_frozen_req == o->d->req_seq' "$C" | head -1 | cut -d: -f1)
-[ -n "$VS" ] && [ -n "$FD" ] && [ "$VS" -lt "$FD" ] \
-	|| { echo "FAIL: the view check comes after the first d read ($VS/$FD)"; exit 1; }
+if ! { [ -n "$VS" ] && [ -n "$FD" ] && [ "$VS" -lt "$FD" ]; }; then
+	echo "FAIL: the view check comes after the first d read ($VS/$FD)"; exit 1
+fi
 grep -q '\[spin-guard\] conn %lu: stub view not live' "$C" \
 	|| { echo "FAIL: a dead view is not named"; exit 1; }
 rm -f /tmp/sg.$$
@@ -69,8 +71,9 @@ TMP=$(mktemp); trap 'rm -f "$TMP"' EXIT
 awk '/int uml_nt_pump_conn\(/,/^}/' "$C" > "$TMP"
 HW=$(grep -n 'host-ptr-write' "$TMP" | head -1 | cut -d: -f1)
 RL=$(grep -n 'NtSetEvent(c->evt_out' "$TMP" | head -1 | cut -d: -f1)
-[ -n "$HW" ] && [ -n "$RL" ] && [ "$HW" -lt "$RL" ] \
-	|| { echo "FAIL: [host-ptr-write] does not run before the release ($HW/$RL)"; exit 1; }
+if ! { [ -n "$HW" ] && [ -n "$RL" ] && [ "$HW" -lt "$RL" ]; }; then
+	echo "FAIL: [host-ptr-write] does not run before the release ($HW/$RL)"; exit 1
+fi
 
 # ---- 3. the runner symbolizes kernel-fault rips ------------------------
 # shellcheck disable=SC2016  # these are literal shell fragments of the workflow
