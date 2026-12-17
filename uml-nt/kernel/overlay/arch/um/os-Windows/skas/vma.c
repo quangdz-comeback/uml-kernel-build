@@ -504,7 +504,11 @@ void uml_nt_mm_drop_for(struct uml_nt_mm *mm, struct uml_nt_phys *ph,
 		 * range being released is the exact shape of the silent death
 		 * — the memory goes away underneath a thread that will be
 		 * resumed into it. */
-		uml_nt_ans_free_live(mm->vma[i].start, mm->vma[i].end,
+		/* S564i: pass the RUN span — the witness compares physical runs,
+		 * not VA ranges (VA is per process; 1,033 false alarms). */
+		uml_nt_ans_free_live(mm->vma[i].run_off,
+				     mm->vma[i].run_off +
+				     (mm->vma[i].end - mm->vma[i].start),
 				     "mm-drop");
 		span_unref_for(ph, &mm->vma[i], owner);
 	}

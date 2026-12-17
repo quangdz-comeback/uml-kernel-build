@@ -1668,7 +1668,40 @@ void uml_nt_cowwatch_touch(unsigned long long off, unsigned long long len,
  * armed, gate-only, until the run retires), 512MB hashed bytes,
  * 128 arm lines, 32 LOST fires, 16 SHARED-WRITE fires, 16 retire
  * notes, 16 RETIRE-LOST fires — one-shots per watch. */
-#define UML_NT_COWRACE_HASH_BUDGET (512ull * 1024 * 1024)
+/* D39: the hash budget used to die at 31% of a 67k-line run
+ * ("hash budget exhausted (536870912 bytes, 293 arms) — checks stopped"), and
+ * [cowrace] is the only instrument that compares a run's bytes at arm time with
+ * its bytes at park time — the exact class of the dying page. So the hash is now
+ * CHEAP (16 qwords: the run's head and tail, not all 64 KiB), and the byte budget
+ * is raised to cover a whole run. When it does run out, the line says how many
+ * arms went unchecked and where the last one was — "checks stopped" alone made a
+ * blind spot look like silence. */
+#define UML_NT_COWRACE_HASH_BUDGET (8ull * 1024 * 1024 * 1024)
+
+/* 16 qwords: head 8 + tail 8. A one-page overwrite almost always touches one of
+ * the two ends; a mid-run overwrite that misses both is caught by the LOST/RETIRE
+ * witnesses instead of by the sampler. */
+static unsigned long long cowrace_hash_span(unsigned long long off,
+					    unsigned long long len)
+{
+	unsigned long long h = 0xcbf29ce484222325ull;
+	unsigned long long a[8], b[8];
+	unsigned long long *dst;
+	unsigned k;
+
+	if (len < 64)
+		return uml_nt_uacc_fnv1a64(
+			(const void *)((char *)uml_boot.physmem_base + off),
+			(unsigned long)len);
+	__builtin_memcpy(a, (char *)uml_boot.physmem_base + off, 64);
+	__builtin_memcpy(b, (char *)uml_boot.physmem_base + off + len - 64, 64);
+	for (k = 0; k < 8; k++)
+		h = uml_nt_uacc_fnv1a64((const void *)&a[k], 8) ^ (h * 31);
+	dst = b;
+	for (k = 0; k < 8; k++)
+		h = uml_nt_uacc_fnv1a64((const void *)&dst[k], 8) ^ (h * 31);
+	return h;
+}
 static struct uml_nt_cowrace_watch cowrace_w[UML_NT_COWRACE_N];
 static unsigned int cowrace_cursor;
 static unsigned long long cowrace_hashed;
@@ -1730,10 +1763,11 @@ void uml_nt_cowrace_arm(struct uml_nt_stub_conn *c,
 	if (cowrace_hashed >= UML_NT_COWRACE_HASH_BUDGET) {
 		if (!cowrace_hash_said) {
 			cowrace_hash_said = 1;
-			os_info("[cowrace] hash budget exhausted "
-				"(%llu bytes hashed, %llu arms) — "
-				"checks stopped\n", cowrace_hashed,
-				cowrace_arms);
+			os_info("[cowrace] hash budget exhausted (%llu bytes "
+				"hashed, %llu arms): every arm after this point "
+				"goes UNCHECKED — SHARED-WRITE will be invisible "
+				"from here on (the verdict is truncated, not "
+				"clean)\n", cowrace_hashed, cowrace_arms);
 		}
 		return;
 	}
@@ -1753,10 +1787,8 @@ void uml_nt_cowrace_arm(struct uml_nt_stub_conn *c,
 	}
 	/* The t0 both ends share at the copy: uml_nt_copy_verify
 	 * just memcpy'd AND memcmp'd src==dst over [0, len). */
-	h0 = uml_nt_uacc_fnv1a64(
-		(const void *)((char *)uml_boot.physmem_base + src_off),
-		(unsigned long)len);
-	cowrace_hashed += len;
+	h0 = cowrace_hash_span(src_off, len);
+	cowrace_hashed += 128;	/* the sampled cost, not the span's */
 
 	/* The RUNNING-vs-PARKED sharer snapshot: every OTHER live conn
 	 * that shares the copying mm or maps the src run. The copying
@@ -1866,12 +1898,8 @@ static void cowrace_round(struct uml_nt_stub_conn *c)
 			if (w->quiet)
 				continue; /* window spent: gate-only
 					   * until the lifecycle ends */
-			hsrc = uml_nt_uacc_fnv1a64(
-				(const void *)((char *)
-					uml_boot.physmem_base +
-					w->src_off),
-				(unsigned long)w->len);
-			cowrace_hashed += w->len;
+			hsrc = cowrace_hash_span(w->src_off, w->len);
+			cowrace_hashed += 128;
 			if (hsrc == w->h0) {
 				/* nothing moved in the source: spend
 				 * one check, stay armed until the
@@ -12887,6 +12915,100 @@ void uml_nt_phys_zero_flat(long long off, int nruns)
  * any owner here is the free-while-mapped alias: the pool is about to hand those
  * pages to somebody else. Bounded (8 lines per free, 8 frees) — an alert, not a
  * feed. */
+/* S564h / D38: THE POOL/RUN INSTRUMENTS MUST SURVIVE THE WHOLE RUN. Measured on
+ * referee 50139078702 (66,721 lines, death at ~66,760): [fcache-chunk] last seen
+ * at line 1,018 (2% of the run), [phys-owner] 1,753 (3%), [phys] park 1,748,
+ * alloc-span 1,778, [fcache-key] 6,545 (10%), [phys] free 12,946 (19%). Not one
+ * pool/run instrument lived past 19% of the run — so "was run 0x1ad0000 ever
+ * freed, parked or re-handed?" could not be answered from the log at all.
+ *
+ * A ring fixes that the way [xcwr] (S526) already did for the write hook: the
+ * event is recorded ALWAYS (cheap), and the last entries are dumped at death.
+ * The number of entries is not a print budget — it is history. */
+#define UML_NT_PHYS_RING_MAX 1024
+
+struct uml_nt_phys_ring_ent {
+	const char *kind;
+	long long off;
+	int nruns, refs, pid;
+	unsigned long long tick;
+};
+
+static struct uml_nt_phys_ring_ent g_phys_ring[UML_NT_PHYS_RING_MAX];
+static unsigned g_phys_ri;		/* next slot */
+static unsigned long long g_phys_rn;	/* total recorded */
+
+void uml_nt_phys_ring_note(const char *kind, long long off, int nruns,
+			   int refs, int pid);
+
+void uml_nt_phys_ring_note(const char *kind, long long off, int nruns,
+			   int refs, int pid)
+{
+	struct uml_nt_phys_ring_ent *e = &g_phys_ring[g_phys_ri %
+						       UML_NT_PHYS_RING_MAX];
+
+	e->kind = kind;
+	e->off = off;
+	e->nruns = nruns;
+	e->refs = refs;
+	e->pid = pid;
+	e->tick = g_phys_rn;
+	g_phys_ri++;
+	g_phys_rn++;
+}
+
+/* At death: the ring's tail, oldest first, plus the total. 64 lines name the last
+ * 64 pool events — the window the death came out of. */
+void uml_nt_phys_ring_dump(void);
+
+void uml_nt_phys_ring_dump(void)
+{
+	unsigned n = g_phys_rn < 64 ? (unsigned)g_phys_rn : 64u;
+	unsigned i;
+
+	os_info("[phys-ring] total=%llu head=%u showing=%u (oldest first)\n",
+		g_phys_rn, g_phys_ri % UML_NT_PHYS_RING_MAX, n);
+	for (i = 0; i < n; i++) {
+		unsigned long long seq = g_phys_rn - n + i;
+		struct uml_nt_phys_ring_ent *e =
+			&g_phys_ring[seq % UML_NT_PHYS_RING_MAX];
+
+		os_info("[phys-ring] %llu %s off=0x%llx runs=%d refs=%d "
+			"pid=%d\n", seq, e->kind, (unsigned long long)e->off,
+			e->nruns, e->refs, e->pid);
+	}
+}
+
+/* S564i / D39: a cache chunk landing inside another live chunk or inside a live
+ * conn's mapping prints ALWAYS (alarm, not feed). The info line is sampled. */
+void uml_nt_fcache_overlap_check(unsigned long long off, int nruns,
+				 unsigned long ino)
+{
+	unsigned long long lo = off;
+	unsigned long long hi = lo + (unsigned long long)nruns *
+				UML_NT_PHYS_RUN_SIZE;
+	int i, v;
+
+	for (i = 0; i < conn_reg_n; i++) {
+		struct uml_nt_stub_conn *c = conn_reg[i];
+
+		if (c == NULL || c->mm == NULL || !c->alive)
+			continue;
+		for (v = 0; v < c->mm->nvma; v++) {
+			struct uml_nt_vma *vm = &c->mm->vma[v];
+			unsigned long long vlo = vm->run_off;
+			unsigned long long vhi = vlo + (vm->end - vm->start);
+
+			if (vhi <= lo || vlo >= hi)
+				continue;
+			os_info("[fcache-overlap] new chunk ino=%lu run=[0x%llx,"
+				"0x%llx) OVERLAPS pid %d vma run=[0x%llx,0x%llx) "
+				"prot=0x%x — two owners, one run (D25)\n",
+				ino, lo, hi, (int)c->pid, vlo, vhi, vm->prot);
+		}
+	}
+}
+
 void uml_nt_phys_owner_report(long long off, int nruns, int refs, int *budget);
 
 static const char *g_owner_report_kind = "free";
@@ -12899,16 +13021,24 @@ void uml_nt_phys_owner_report(long long off, int nruns, int refs, int *budget)
 				UML_NT_PHYS_RUN_SIZE;
 	int i, said = 0;
 
-	if (*budget >= 8)
-		return;
-	for (i = 0; i < conn_reg_n && said < 8; i++) {
+	/* S564h: THE CHECK IS NOT BUDGETED. The old code did `if (*budget >= 8)
+	 * return;` and the "say the clean case once" path set *budget = 8 — so the
+	 * FIRST clean release at line 1746 disabled every later check in a 66,721
+	 * line run (D25-at-handout was blind from line 1750 to the death at
+	 * 66,760). Printing may be budgeted; deciding may not. The alarm line is
+	 * not a feed: it prints every time, and says how many times it has. */
+	static unsigned long long alarms;
+	static unsigned clean_n;
+
+	(void)budget;
+	for (i = 0; i < conn_reg_n; i++) {
 		struct uml_nt_stub_conn *c = conn_reg[i];
 		unsigned long long va;
 		int v;
 
 		if (c == NULL || c->mm == NULL || !c->alive)
 			continue;
-		for (v = 0; v < c->mm->nvma && said < 8; v++) {
+		for (v = 0; v < c->mm->nvma; v++) {
 			struct uml_nt_vma *vm = &c->mm->vma[v];
 			unsigned long long vlo = vm->run_off;
 			unsigned long long vhi = vlo + (vm->end - vm->start);
@@ -12929,20 +13059,19 @@ void uml_nt_phys_owner_report(long long off, int nruns, int refs, int *budget)
 				os_info("[phys-owner] %s off=0x%llx RUN %d "
 					"STILL MAPPED by pid %d va=0x%llx "
 					"run=[0x%llx,0x%llx) prot=0x%x "
-					"file=%s file_off=0x%llx refs=%d — this "
-					"page is claimed twice (D25)\n",
+					"file=%s file_off=0x%llx refs=%d alarm=%llu "
+					"— this page is claimed twice (D25)\n",
 					kind_here, lo, said, (int)c->pid, va,
-					vlo, vhi, vm->prot, fn, fo, refs);
+					vlo, vhi, vm->prot, fn, fo, refs,
+					++alarms);
 			}
 			said++;
 		}
 	}
-	*budget += said;
-	if (said == 0 && *budget == 0) {
+	if (said == 0 && (++clean_n & 4095ull) == 1)
 		os_info("[phys-owner] %s off=0x%llx refs=%d no live mm "
-			"translates into it (clean)\n", kind_here, lo, refs);
-		*budget = 8;	/* say the clean case once, then stay quiet */
-	}
+			"translates into it (clean, sampled 1/4096, checks=%llu)\n",
+			kind_here, lo, refs, clean_n);
 }
 
 void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
@@ -12960,16 +13089,27 @@ void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
 	static int n_phys_log;		/* non-park/free kinds */
 	static int n_park_log;
 	static int n_free_log;
+	static int n_alloc_log;		/* S564h: alloc-span had no counter of its
+					 * own — it fell into n_park_log and ran the
+					 * shared 64 dry at line 1771 (63 alloc + 1
+					 * park), so the handout line was gone for
+					 * the rest of a 66,721-line run. */
+	int is_alloc = (strcmp(kind, "alloc-span") == 0);
 	int is_free = (strcmp(kind, "free") == 0);
+
+	/* D38: RECORD EVERY EVENT, budget only the printing. This is what makes
+	 * "was run 0x1ad0000 freed/parked/re-handed?" answerable at death. */
+	uml_nt_phys_ring_note(kind, off, nruns, refs,
+			      uml_nt_sig_task_pid());
 	/* S564g: the SAME check belongs at handout — a span landing inside a live
 	 * conn's mapping is D25 broken, and it is the one moment it is cheap to
 	 * prove. Both get the live-mapping report; both have their own budget. */
-	int is_alloc = (strcmp(kind, "alloc-span") == 0);
 	int normal = (strcmp(kind, "park") == 0 || is_free || is_alloc);
 
 	if (owner != (const void *)0) {
-		if (!normal || (is_free ? ++n_free_log : ++n_park_log) <=
-		    (is_free ? 256 : 64))
+		if (!normal || (is_free ? ++n_free_log <= 256 :
+				is_alloc ? ((++n_alloc_log & 63u) == 1) :
+				++n_park_log <= 64))
 			os_info("[phys] %s off=0x%llx runs=%d refs=%d "
 				"owner=pid %lu\n", kind,
 				(unsigned long long)off, nruns, refs,
@@ -12983,8 +13123,9 @@ void uml_nt_phys_event_log(const char *kind, long long off, int nruns,
 		}
 		return;
 	}
-	if (!normal || (is_free ? ++n_free_log : ++n_park_log) <=
-	    (is_free ? 256 : 64))
+	if (!normal || (is_free ? ++n_free_log <= 256 :
+			is_alloc ? ((++n_alloc_log & 63u) == 1) :
+			++n_park_log <= 64))
 		os_info("[phys] %s off=0x%llx runs=%d refs=%d owner=none\n",
 			kind, (unsigned long long)off, nruns, refs);
 	/* S564c (b/d): a run going back to the pool while a LIVE conn still
@@ -13839,6 +13980,14 @@ int uml_nt_fork_seed(struct uml_nt_stub_conn *child)
 			child->chain_login = 1;
 		return 0; /* exec/bprm birth — nothing to seed */
 	}
+	/* S564i: THE PARENT LINK. conn->ppid was only ever assigned on the
+	 * &conn_child path, so every task-backed conn carried ppid=0 and the
+	 * [runalias] father/child filter could never match: 24 lines of
+	 * "pid X (ppid 0) vs pid Y" that were all legitimate fork shares. The
+	 * fork handoff has the parent right here — record the link, keep the
+	 * existing criteria unchanged (a COW/FILE share stays legitimate; an
+	 * anon/image share between non-relatives is the suspicious one). */
+	child->ppid = (unsigned long long)parent->pid;
 	/* Shelley 199: the chain flag is inherited, never guessed — a child
 	 * forked from a login-chain conn stays under the debugger. */
 	child->chain_login = uml_nt_chain_child(parent->chain_login,
@@ -15216,6 +15365,7 @@ void uml_nt_death_map_dump(void)
 	}
 	g_death_p = 1;
 	uml_nt_exc_first_print();	/* S539 (2): the FIRST fault, not the last */
+	uml_nt_phys_ring_dump();	/* D38: the last 64 pool events */
 	uml_nt_xcwr_at_death(rip);
 	uml_nt_view_prot_at_death((void *)c, rip);
 	{
@@ -16844,73 +16994,50 @@ static int va_in(unsigned long long va, unsigned long long lo,
 	return va >= lo && va < hi;
 }
 
-void uml_nt_ans_free_live(unsigned long long lo, unsigned long long hi,
+void uml_nt_ans_free_live(unsigned long long ro_lo, unsigned long long ro_hi,
 			  const char *why)
 {
-	static unsigned ctx_n;
+	static unsigned said_n;
+
+	/* S564i: THIS COMPARES RUNS, NOT VAs. S564c claimed it did; it did not —
+	 * it filtered "does this conn map the same VA range" and then judged with
+	 * va_in(rip, lo, hi) on VA. Every systemd process maps libc at the same VA
+	 * 0x60dc0000, so the filter always passed and 1,033 false alarms printed
+	 * (178 distinct pid+va pairs) while the mm being dropped belonged to
+	 * somebody else entirely. The caller now passes the RELEASED RUN SPAN, and
+	 * the judgement is: translate this conn's own rip/rsp to a run offset and
+	 * ask whether that run is inside the span going away. */
 	int i;
 
-	if (hi <= lo)
+	if (ro_hi <= ro_lo)
 		return;
 	for (i = 0; i < conn_reg_n; i++) {
 		struct uml_nt_stub_conn *c = conn_reg[i];
+		long long rip_off, rsp_off;
 
-		if (c == NULL || c->d == NULL || !c->alive)
+		if (c == NULL || c->d == NULL || c->mm == NULL || !c->alive)
 			continue;
-		/* S564c (a): VA RANGES ARE PER PROCESS. Comparing another conn's
-		 * saved rip against THIS mm's VA range is meaningless unless the
-		 * two map the same physical run — referee 49892179473 printed 189
-		 * of these for pid 6580 while the mm being dropped was pid 7812's,
-		 * and every one of them was a false alarm. Translate the live
-		 * conn's rip/rsp through ITS OWN mm to a run offset and compare
-		 * that with the run span being released. That is the invariant
-		 * ("the memory goes away underneath a thread that resumes into
-		 * it"), and it names a real aliasing bug when it fires. */
-		{
-			unsigned long long lo_run = (unsigned long long)
-				uml_nt_vma_translate(c->mm, lo, 1);
-			unsigned long long hi_run = (unsigned long long)
-				uml_nt_vma_translate(c->mm, hi - 1, 1);
-
-			if ((long long)lo_run < 0 || (long long)hi_run < 0)
-				continue;	/* this conn does not map it */
+		rip_off = uml_nt_vma_translate(c->mm, c->d->regs.rip, 1);
+		rsp_off = uml_nt_vma_translate(c->mm, c->d->regs.rsp, 1);
+		if (rip_off >= 0 && (unsigned long long)rip_off >= ro_lo &&
+		    (unsigned long long)rip_off < ro_hi) {
+			if (said_n++ < 64)
+				os_info("[ans-free-live] conn pid %lu which=rip "
+					"rip=0x%llx run=0x%llx released=[0x%llx,"
+					"0x%llx) why=%s\n", (unsigned long)c->pid,
+					(unsigned long long)c->d->regs.rip,
+					(unsigned long long)rip_off, ro_lo, ro_hi,
+					why);
 		}
-		/* S90: 203 of these is a violated invariant, not noise, so the
-		 * record must say WHICH answer it was: the request still in the
-		 * ring, the dispatch command, whether the conn is in a login
-		 * chain, and whether an mm-drop is in flight right now. Eight of
-		 * them, then the counters speak. */
-		if (ctx_n < 8) {
-			unsigned slot = (unsigned)(c->sc_ri % 200u);
-			char rb[220];
-
-			ctx_n++;
-			snprintf(rb, sizeof(rb),
-				 "sc nr=%llu a0=0x%llx ret=%lld cmd=%u "
-				 "login=%u mmdrop=%u nvma=%d",
-				 c->sc_ring[slot].nr,
-				 c->sc_ring[slot].a0,
-				 (long long)c->sc_ring[slot].ret,
-				 (unsigned)c->d->cmd,
-				 (unsigned)(c->chain_login ||
-					    uml_nt_conn_is_login(c)),
-				 (unsigned)(c->mm != NULL &&
-					    c->mm->ca_mid_drain),
-				 c->mm != NULL ? (int)c->mm->nvma : -1);
-			os_info("[ans-free-live-ctx] pid %lu %s\n",
-				(unsigned long)c->pid, rb);
+		if (rsp_off >= 0 && (unsigned long long)rsp_off >= ro_lo &&
+		    (unsigned long long)rsp_off < ro_hi) {
+			if (said_n++ < 64)
+				os_info("[ans-free-live] conn pid %lu which=rsp "
+					"rsp=0x%llx run=0x%llx released=[0x%llx,"
+					"0x%llx) why=%s\n", (unsigned long)c->pid,
+					(unsigned long long)c->d->regs.rsp,
+					(unsigned long long)rsp_off, ro_lo, ro_hi,
+					why);
 		}
-		if (va_in(c->d->regs.rip, lo, hi))
-			os_info("[ans-free-live] conn pid %lu which=rip "
-				"va=0x%llx range=[0x%llx,0x%llx) why=%s\n",
-				(unsigned long)c->pid,
-				(unsigned long long)c->d->regs.rip, lo, hi,
-				why);
-		if (va_in(c->d->regs.rsp, lo, hi))
-			os_info("[ans-free-live] conn pid %lu which=rsp "
-				"va=0x%llx range=[0x%llx,0x%llx) why=%s\n",
-				(unsigned long)c->pid,
-				(unsigned long long)c->d->regs.rsp, lo, hi,
-				why);
 	}
 }

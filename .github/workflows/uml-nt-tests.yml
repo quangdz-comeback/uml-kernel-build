@@ -235,6 +235,9 @@ jobs:
           bash uml-nt/tests/test_phys_owner_witness.sh
           # S564e: the dying page holds libmount's bytes; the fcache witnesses.
           bash uml-nt/tests/test_fcache_witness.sh
+          # S564h/i: instrument coverage — checks are never budgeted, pool events
+          # go to a ring dumped at death, and the witness compares runs.
+          bash uml-nt/tests/test_instrument_coverage.sh
           # S550: found-vs-patched is a line, and init's ring is written.
           bash uml-nt/tests/test_sweep_counts_and_ring_site.sh
           # S551: the sweep re-anchors at page boundaries and never abandons.
@@ -415,6 +418,7 @@ jobs:
             uml-nt/tests/test_workflow_bash_syntax.sh \
             uml-nt/tests/test_phys_owner_witness.sh \
             uml-nt/tests/test_fcache_witness.sh \
+            uml-nt/tests/test_instrument_coverage.sh \
             uml-nt/tools/closure_rule.sh \
             uml-nt/tests/test_sweep_counts_and_ring_site.sh \
             uml-nt/tests/test_sweep_page_anchor.sh \

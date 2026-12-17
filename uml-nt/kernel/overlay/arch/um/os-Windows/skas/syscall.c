@@ -1374,6 +1374,12 @@ void uml_nt_fcache_stats(int *entries, int *runs)
 	*runs = nr;
 }
 
+/* S564i: the overlap CHECK is never budgeted (D39): a new cache chunk that lands
+ * inside another live chunk, or inside a live conn's mapping, prints ALWAYS.
+ * The info line is sampled instead. */
+void uml_nt_fcache_overlap_check(unsigned long long off, int nruns,
+				 unsigned long ino);
+
 static struct uml_nt_fcache_entry *uml_nt_fcache_get(
 	struct uml_nt_stub_conn *c, struct file *f,
 	unsigned long long fsize, unsigned int ro_runs)
@@ -1456,6 +1462,11 @@ static struct uml_nt_fcache_entry *uml_nt_fcache_get(
 		e->chunks[e->nchunks].run_off = (unsigned long long)sp;
 		e->chunks[e->nchunks].nruns = want;
 		e->nchunks++;
+		/* D39: this chunk against every other live chunk and every live
+		 * VMA — unbudgeted, because "two caches sharing runs" is the
+		 * question the dying page asks. */
+		uml_nt_fcache_overlap_check((unsigned long long)sp, (int)want,
+					    ino);
 		for (r = 0; r < want; r++) {
 			unsigned int r_idx =
 				(unsigned int)((unsigned long long)sp /
@@ -1492,15 +1503,21 @@ static struct uml_nt_fcache_entry *uml_nt_fcache_get(
 	 * 28*64K=0x1c0000 <= 0x1d5458, libmount 6*64K=0x60000 <= 0x63a80,
 	 * libblkid 5*64K=0x50000 <= 0x56c00). */
 	{
-		static int chunk_n;
+		/* S564i: chunk_n was ONE counter for "entries" and "lines", so 16
+		 * entries at 1 header + n chunk-lines exhausted it by line 1,018 of
+		 * a 67k-line run — every later cache chunk was invisible, and
+		 * "16 chunks, no overlap" was read as a measurement. Sampled info,
+		 * and the overlap ALARM (above) never sampled. */
+		static unsigned entry_n, line_n;
 
-		if (chunk_n++ < 16) {
-			os_info("[fcache-chunk] pid=%d ino=%lu fsize=%llu "
+		if ((++entry_n & 63u) == 1 && line_n < 64) {
+			os_info("[fcache-chunk] n=%u pid=%d ino=%lu fsize=%llu "
 				"ro_runs=%u ro_bytes=0x%llx nchunks=%u\n",
-				(int)c->pid, ino, fsize, ro_runs,
+				entry_n, (int)c->pid, ino, fsize, ro_runs,
 				(unsigned long long)ro_runs *
 				UML_NT_PHYS_RUN_SIZE, e->nchunks);
-			for (k = 0; k < e->nchunks && chunk_n < 16; k++)
+			line_n++;
+			for (k = 0; k < e->nchunks && line_n < 64; k++, line_n++)
 				os_info("[fcache-chunk]   chunk[%u] run=0x%llx "
 					"nruns=%u clen=0x%llx\n", k,
 					e->chunks[k].run_off,

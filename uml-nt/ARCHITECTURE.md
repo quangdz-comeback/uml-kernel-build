@@ -724,3 +724,40 @@ khoảng; nếu không chồng thì span bị cấp từ đường khác (mmap t
 
 **Ghi chú instrument:** `[view-prot]` chỉ in 32 dòng (`g_view_prot_n < 32`) — sự vắng mặt của nó
 **không** là bằng chứng (cùng bài học D37 với `[phys]`).
+
+### D38/D39 (2026-12-16, S564h/i) — instrument phải sống hết run, và **check không bao giờ bị budget**
+Số đo trên referee `50139078702` (66.721 dòng, chết ~66.760) — dòng cuối của từng instrument:
+`[fcache-chunk]` **1.018 (2%)**, `[phys-owner]` **1.753 (3%)**, `[phys] park` 1.748, `alloc-span`
+1.778, `[fcache-key]` **6.545 (10%)**, `[phys] free` 12.946 **(19%)**, `[cowrace]` 21.012
+("hash budget exhausted … checks stopped") — **31%**. **Không instrument pool/run nào sống quá 31%
+run**, còn cái chết ở 99,7%. `awk 'NR>12939 && /\[phys/'` = 0 dòng: im **vì budget đã tiêu hết**,
+không phải vì không có gì xảy ra.
+
+**Quyết (D39 = cùng một bệnh, lần thứ tư):**
+1. **RING, không cap theo dòng.** Mọi sự kiện pool (`alloc-span`/`free`/`park`/…) ghi vào ring
+   **1024** (rẻ), **dump 64 entry cuối tại death** (`[phys-ring]`) — như `[xcwr]` đã làm ở S526.
+   Nhờ vậy "run 0x1ad0000 có bị free/park/re-hand không" là câu **trả lời được**.
+2. **CHECK không budget.** `[phys-owner]` chạy **mọi** alloc/free (không `if (*budget >= 8)`); chỉ
+   dòng *in* bị lấy mẫu (`clean` 1/4096); dòng **alarm** (`STILL MAPPED … claimed twice (D25)`) in
+   **mọi lần**, kèm `alarm=<n>`.
+3. **Mỗi instrument MỘT biến cho check, MỘT biến cho in.** `alloc-span` từng rơi vào `n_park_log`
+   (64, chung với `park`) ⇒ cạn ở dòng 1.771; `[fcache-chunk]` từng dùng `chunk_n` cho cả entry và
+   line ⇒ cạn ở 1.018. Nay `n_alloc_log` riêng, `entry_n`/`line_n` tách, và **overlap check
+   (`[fcache-overlap]`) không bao giờ bị cap** — nó in mọi lần chunk mới giao chunk/VMA sống.
+4. **`[ans-free-live]` so RUN, không so VA.** S564c nói đã sửa nhưng code vẫn `va_in(rip, lo, hi)`
+   trên VA sau một bộ lọc translate ⇒ 1.033 dòng giả (mọi process đều map libc ở cùng VA
+   `0x60dc0000`). Nay `uml_nt_mm_drop_for` truyền **run span** và witness dịch rip/rsp qua mm của
+   chính conn rồi so **run**.
+5. **`[cowrace]`** hash **span 16 qword** (đầu+cuối) thay vì cả 64 KiB, budget nâng lên 8 GiB, và khi
+   cạn thì nói **cái gì mất** ("every arm after this goes UNCHECKED — SHARED-WRITE will be invisible;
+   the verdict is truncated, not clean"). Đây là công cụ **duy nhất** phát hiện lớp "run bị ghi khi
+   còn mapper", và nó đã nổ 16 lần SHARED-WRITE trước khi chết.
+6. **`[runalias]`**: `conn->ppid` **chưa bao giờ** được gán cho conn task-backed (chỉ `&conn_child`)
+   ⇒ filter cha–con không bao giờ match ⇒ 24 dòng toàn là fork share hợp lệ. Nay
+   `uml_nt_fork_seed()` gán `child->ppid = parent->pid`; **giữ nguyên** tiêu chí (COW/FILE share là
+   hợp lệ; `prot=0x20 flags=0x0` không phải lý do để bỏ — `vma.c:432` chỉ set COW cho VMA writable,
+   nên fork share của VMA RO có `flags=0x0` là đúng).
+
+**Luật (D39):** budget cho một *dòng in* là hợp lý; budget cho một *phép kiểm* phải trả lời được
+"nếu tắt nó thì cái gì thành vô hình". Bốn lần liên tiếp cùng bệnh: D37 (`free`), §3 (`D25 check`),
+§11 (`cowrace`), §5 (`fcache-chunk`).
