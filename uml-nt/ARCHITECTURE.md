@@ -524,7 +524,7 @@ Năm fix của k31-chain đã vào (được merge, không cherry-pick lẻ):
 - `1c2c76f` bảng PT_LOAD cũ khi slot file-map được tái dùng
 - `d627f84` `local_irq_enable` tại `sys_vfs`
 
-Merge: commit `60343cf` (k31-chain → m3-boot-to-shell). Hai xung đột, đều cơ học và đều ở
+Merge: commit `9f4ab08` (k31-chain → m3-boot-to-shell), merge commit thật trên nhánh. Hai xung đột, đều cơ học và đều ở
 vùng D31 chồng lấn:
 1. `elfpt_model.h` — vòng trang của D31 cần `p`; cờ `covered` của K31 bị vòng trang **bao trùm**
    ⇒ giữ **một** danh sách khai báo cho cả hai.
