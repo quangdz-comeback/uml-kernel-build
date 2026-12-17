@@ -30,7 +30,10 @@ status=0
 # D30: a patch may carry `# uml_nt_version: <op><n>` — it only applies to that
 # base. Such a patch is SKIPPED (and said so), never counted as a failure.
 patch_gate_of() { sed -n 's/^# *uml_nt_version: *//p' "$1" | head -1; }
-tree_major() { sed -n 's/^VERSION *= *\([0-9]*\).*/\1/p' "$1/Makefile" 2>/dev/null | head -1; }
+# S564: a tree with no Makefile (a toy series in a test) must read as "no
+# major", not abort the script: under `set -euo pipefail` the sed on a missing
+# file returns 2 and the pipeline fails. `|| true` keeps the empty answer.
+tree_major() { sed -n 's/^VERSION *= *\([0-9]*\).*/\1/p' "$1/Makefile" 2>/dev/null | head -1 || true; }
 gate_ok() { # <gate> <major>
 	case "$1" in
 	"") return 0 ;;

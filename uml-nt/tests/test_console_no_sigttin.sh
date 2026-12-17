@@ -30,8 +30,15 @@ awk '/@@/{p=1} p' "$P" | awk '/__tty_check_change/{c=NR} /TTY_DRIVER_TYPE_CONSOL
 	|| { echo "FAIL: the exemption is after the check"; exit 1; }
 # and it is a patch, applied by the tree builder like every other one
 [ -f "$HERE/../kernel/apply.sh" ] || { echo "FAIL: no apply.sh"; exit 1; }
+# S559 moved the series behind $SERIES (so a toy series can be driven through the
+# same script): the contract is that apply.sh walks the series *.patch files, not
+# that the path is written literally.
 apply=$(cat "$HERE/../kernel/apply.sh")
-case "$apply" in *patches/\*.patch*) ;; *) echo "FAIL: patches are not applied"; exit 1;; esac
+case "$apply" in *'"$SERIES"/*.patch'*|*patches/\*.patch*) ;; *)
+	echo "FAIL: patches are not applied"; exit 1;; esac
+# and the fix itself must be in the series it walks
+ls "$HERE"/../kernel/patches/*.patch >/dev/null 2>&1 \
+	|| { echo "FAIL: no patch series"; exit 1; }
 
 # ---- 2. the model: which default actions need no handler ------------------
 cat > "$TMP/t.c" <<'EOF'

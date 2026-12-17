@@ -297,6 +297,27 @@ def apply_one(tree: str, patch: str, reference: str, strict: bool) -> Result:
     return res
 
 
+def failure_where(detail: str) -> str:
+    """S556's contract: a FAILED line names the file and the hunk.
+
+    Both tools say so, in their own words:
+      git apply   "error: patch failed: file.txt:7" / "error: file.txt: patch does not apply"
+      patch(1)    "patching file file.txt" + "Hunk #2 FAILED at 41."
+    Take the first file and the first hunk either of them named; when neither
+    said it, say nothing rather than invent one.
+    """
+    f = re.search(r"patch failed: ([^\s:;]+)", detail) or \
+        re.search(r"error: ([^\s:;]+): patch does not apply", detail) or \
+        re.search(r"patching file ([^\s;]+)", detail)
+    h = re.search(r"Hunk #(\d+) FAILED", detail)
+    out = ""
+    if f:
+        out += " file=" + f.group(1)
+    if h:
+        out += " hunk=" + h.group(1)
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tree", required=True)
@@ -344,7 +365,7 @@ def main() -> int:
     for r in laddered:
         print(f"[series] level {r.patch}: {r.level}")
     for r in failed:
-        print(f"[series] FAILED {r.patch}: {r.detail}")
+        print(f"[series] FAILED {r.patch}{failure_where(r.detail)}: {r.detail}")
 
     if a.json:
         with open(a.json, "w") as f:

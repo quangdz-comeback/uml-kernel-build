@@ -54,6 +54,7 @@ prefix = r"""
 #include <string.h>
 #include <hop_live.h>
 #include <veh_model.h>
+#include <fa_budget.h>
 #define CALLBACK
 #define EXCEPTION_CONTINUE_EXECUTION (-1L)
 #define EXCEPTION_CONTINUE_SEARCH 0L
@@ -74,6 +75,9 @@ static struct uml_nt_hop_live rec, hop_live_dummy;
 static struct uml_nt_hop_live *volatile fs_live_ptr = &rec;
 static unsigned long long hop_entry_id, hop_arm_seq, fs_tramp_target;
 static int in_veh;
+/* S561: veh_handler initialises the per-thread [fault-addr] budget on its first
+ * entry; the probe fakes the storage (the policy itself is unit-tested). */
+static __thread struct fa_budget fa_b;
 static struct uml_nt_veh_stack veh_stk;
 static unsigned long long veh_save[16];
 static void fs_trampoline_sys(void) {}
@@ -352,7 +356,7 @@ probe.write_text(program)
 # RUNTIME, not by a compile-time warning about an unused helper.
 build = subprocess.run([cc, "-O1", "-Wall", "-Wextra", "-Werror",
                         "-Wno-unused-function", "-Wno-unused-variable",
-                        "-I" + inc,
+                        "-I" + inc, "-I" + str(source.parent),
                         str(probe), "-o", str(out / "probe")],
                        text=True, capture_output=True)
 print(build.stdout + build.stderr, end="")
