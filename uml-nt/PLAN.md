@@ -80,3 +80,20 @@ Ba port 7.x (S560, đã đo apply sạch + verifier qua):
 
 - Không đổi code kernel/overlay cho rotation; chỉ thêm `tools/rotation-check.sh`,
   override `UML_NT_LINUX_VERSION` trong `kernel/fetch.sh`, và tài liệu này + D30.
+
+## 6. Luật bằng chứng (S564): **doc nói đã merge không phải là đã merge**
+
+Trước khi viết "X merged" vào `ARCHITECTURE.md` / `PLAN.md` / report, **hai** lệnh phải trả lời:
+
+```
+git merge-base --is-ancestor <tip-của-nhánh-được-merge> HEAD   # phải rc=0
+git branch -r --contains <merge-commit>                        # phải KHÔNG rỗng
+```
+
+Lý do: S563 đã viết vào D32 "k31-chain merged (60343cf)" trong khi `60343cf` chỉ là merge nháp trong
+một worktree, `d627f84` **không** là ancestor của nhánh, và ba test của k31
+(`test_fmap_reuse.sh`, `test_syscall_irqs_on.sh`, `test_kheap_witness_gate.sh`) **không tồn tại**
+trên nhánh. Merge thật là `9f4ab08` (vào `2d3cb29`).
+
+Một câu trong doc không phải bằng chứng. Deliverable đúng của một "merge round" là: commit trên
+origin + hai lệnh trên trả lời đúng + test của nhánh kia **có mặt và chạy được**.
