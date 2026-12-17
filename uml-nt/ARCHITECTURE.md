@@ -509,3 +509,36 @@ chỉ được ROTATE bằng chứng, không bằng ý định.
   thì log như cũ (`run=… applied=…`), và `union-xw=1` chỉ còn nghĩa "phủ trọn nhưng X+W".
 - Test: `tests/test_prot_span_behaviour.c` — bốn straddle case thật + case K31
   (`[0x332000,0x333000)` ⇒ 0) + assertion "đuôi không bị thu hẹp" (loop-prevention).
+
+## D32 (2026-12-16, M5.5b-1 GREEN ×2 at ab=0; k31-chain merged, S563)
+**Trạng thái: M5.5a và M5.5b-1 ĐẠT** — hai referee liên tiếp `49886015210` và `49892179473`
+(revision `d627f84`), cả hai `success`, artifact có `Started systemd-journald.service`,
+`Reached target multi-user.target`, `LOGIN-OK` **anchored, standalone** trong `systemd.log`,
+và closure-rule grep sạch (không death sau marker). **`ab=0`** — concession `uml_nt_ab` đã bỏ;
+`viewprot`/`sweep`/`deathmap` ở default.
+
+Năm fix của k31-chain đã vào (được merge, không cherry-pick lẻ):
+- `02ba78d` kheap witness gate
+- `b678594` span ELF không được phủ ⇒ **0** ("no record") thay vì `0x02`
+- `5514037` guest RFLAGS xuyên trampoline thường
+- `1c2c76f` bảng PT_LOAD cũ khi slot file-map được tái dùng
+- `d627f84` `local_irq_enable` tại `sys_vfs`
+
+Merge: commit `60343cf` (k31-chain → m3-boot-to-shell). Hai xung đột, đều cơ học và đều ở
+vùng D31 chồng lấn:
+1. `elfpt_model.h` — vòng trang của D31 cần `p`; cờ `covered` của K31 bị vòng trang **bao trùm**
+   ⇒ giữ **một** danh sách khai báo cho cả hai.
+2. `test_prot_span_behaviour.c` — hai bên cùng **thêm case**: giữ **tất cả** (4 straddle của D31
+   + case BSS-beyond-last-segment của K31), cộng fix UB đọc `partial` (C11 6.5p2) — xem ghi chú
+   dưới.
+
+**Bài học công cụ (S563):** một gate xanh chỉ dưới **một** compiler là **đồng xu**, không phải
+hợp đồng. `test_prot_span_behaviour.sh` phải build cùng `.c` bằng **mọi** compiler có mặt **và**
+hai mức `-O`, đòi output **giống nhau**, kèm **negative control** (dựng lại bản unsequenced và đòi
+có compiler phát hiện). Cùng họ với "instrument im lặng là bug" (S561).
+
+**Ghi nhận không phải lỗi gate:** green1 có một `[stubtest] SIGSEGV victim #2 pid 6492`
+(dbús-daemon) **sau** marker; green2 không có. Gate không đếm nó — nhưng nó **được theo dõi** như
+một victim-class (D22/D25 family), không bị lờ đi.
+
+**CẤM:** tuyên bố M5.5b xong khi mới có M5.5b-1; hay nới closure-rule để green (goalpost).
